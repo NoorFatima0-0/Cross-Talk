@@ -1,0 +1,312 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CrossTalk — Speak your language. Hear yours.</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f8ff;color:#10233f}
+button{cursor:pointer;border:0;border-radius:12px;padding:12px 18px;font-weight:700}.blue{background:#1266e3;color:#fff}.ghost{background:#e8f1ff;color:#1266e3}.red{background:#e33;color:#fff}
+input,select,textarea{width:100%;padding:13px;border:1px solid #c9d9f2;border-radius:12px;font-size:16px;background:#fff}
+.hidden{display:none!important}.top{background:#0a2450;color:#fff;display:flex;align-items:center;gap:18px;padding:12px 20px;flex-wrap:wrap}
+.top b{font-size:22px}.top nav{display:flex;gap:8px;flex-wrap:wrap}.top nav button{background:transparent;color:#dbeafe;padding:8px 10px}.top .sp{flex:1}
+.wrap{max-width:1180px;margin:auto;padding:22px}.card{background:#fff;border-radius:20px;padding:22px;box-shadow:0 8px 30px #1266e322}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.layout{display:grid;grid-template-columns:1fr 300px;gap:18px;align-items:start}
+.login{min-height:100dvh;display:grid;grid-template-columns:1.1fr 1fr}.art{background:linear-gradient(145deg,#06245c,#0b63d8 60%,#38b6ff);color:#fff;padding:48px;display:flex;flex-direction:column;justify-content:center}
+.art h1{font-size:clamp(34px,5vw,58px);line-height:1.05}.bubbles{font-size:42px;letter-spacing:8px}.loginbox{display:flex;align-items:center;justify-content:center;padding:24px}.loginbox .card{width:min(430px,100%)}
+.logo{width:58px;height:58px;border-radius:50%;background:#1266e3;color:#fff;display:grid;place-items:center;font-size:28px;margin:auto}
+label{font-size:13px;font-weight:700;color:#48607f;display:block;margin:14px 0 6px}.err{color:#c00;min-height:20px}.muted{color:#64748b}
+.agent h3{margin:4px 0}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#18b26b}.agent button{width:100%;margin:6px 0}.agentout{white-space:pre-wrap;background:#f4f8ff;border-radius:12px;padding:12px;max-height:300px;overflow:auto}
+.room{position:fixed;inset:0;background:#07111f;color:#fff;display:flex;flex-direction:column}.stage{flex:1;display:grid;gap:8px;padding:10px;min-height:0}
+.stage[data-n="1"]{grid-template-columns:1fr}.stage[data-n="2"]{grid-template-columns:1fr 1fr}.stage[data-n="3"]{grid-template-columns:1fr 1fr;grid-template-rows:1.2fr 1fr}.stage[data-n="3"] .tile:first-child{grid-column:1/3}
+.stage[data-n="4"]{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}.stage[data-n="5"],.stage[data-n="6"]{grid-template-columns:repeat(3,1fr)}.stage[data-n="7"],.stage[data-n="8"],.stage[data-n="9"]{grid-template-columns:repeat(3,1fr)}
+.tile{background:#16283f;border-radius:16px;position:relative;overflow:hidden;display:grid;place-items:center;min-height:0}.tile video{width:100%;height:100%;object-fit:cover}.avatar{width:92px;height:92px;border-radius:50%;background:#1266e3;display:grid;place-items:center;font-size:34px;font-weight:800}
+.tname{position:absolute;left:10px;bottom:10px;background:#000a;padding:5px 10px;border-radius:20px;font-size:13px}
+.caption{text-align:center;font-size:clamp(18px,3vw,28px);font-weight:700;padding:6px 16px;min-height:44px;text-shadow:0 2px 8px #000}
+.controls{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px;background:#0b1a2e}.controls button{background:#22364f;color:#fff;padding:10px 12px;font-size:13px}.controls .red{background:#e33}.controls .on{background:#1266e3}
+.hearpill{display:flex;justify-content:center;padding:6px}.hearpill select{width:auto;padding:8px}
+.drawer{position:fixed;right:0;top:0;bottom:0;width:min(340px,92vw);background:#fff;color:#10233f;z-index:50;padding:18px;box-shadow:-10px 0 40px #0006;overflow:auto}
+.modal{position:fixed;inset:0;background:#0008;display:grid;place-items:center;z-index:60;padding:16px}.modal .card{width:min(460px,100%)}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#10233f;color:#fff;padding:12px 18px;border-radius:24px;z-index:99}
+.row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.listrow{display:flex;justify-content:space-between;gap:10px;padding:14px 0;border-bottom:1px solid #e5edf9;flex-wrap:wrap}
+@media(max-width:760px){.login{grid-template-columns:1fr}.art{padding:24px}.art h1{font-size:32px}.grid,.layout{grid-template-columns:1fr}.stage[data-n="2"]{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.controls button{padding:9px 8px;font-size:12px}.wrap{padding:14px}}
+</style></head><body>
+<section id="loginView" class="login">
+ <div class="art"><div class="bubbles">💬 🌐 🔊</div><h1>Speak your language.<br>Hear yours.</h1><p>Every word, understood.</p></div>
+ <div class="loginbox"><div class="card"><div class="logo">⇄</div><h2 style="text-align:center">Welcome to CrossTalk</h2>
+ <div id="nameRow" class="hidden"><label>Your name</label><input id="name" autocomplete="name" placeholder="e.g. Noor"></div>
+ <label>Email</label><input id="email" value="demo@crosstalk.app" autocomplete="email">
+ <label>Password</label><input id="password" type="password" value="demo1234" autocomplete="current-password">
+ <p class="err" id="loginErr"></p><button class="blue" id="primaryAuthBtn" style="width:100%" onclick="primaryAuth()">Log in</button>
+ <button class="ghost" id="toggleAuthBtn" style="width:100%;margin-top:10px" onclick="toggleAuthMode()">New here? Create account</button></div></div>
+</section>
+
+<section id="appView" class="hidden">
+ <header class="top"><b>⇄ CrossTalk</b><nav>
+  <button onclick="showPage('home')">Home</button><button onclick="showPage('recent')">Recent Meetings</button>
+  <button onclick="showPage('files')">Files</button><button onclick="showPage('settings')">Settings</button></nav>
+  <div class="sp"></div><span id="who"></span><button class="ghost" onclick="logout()">Log out</button></header>
+ <div class="wrap"><div class="layout"><main>
+  <section id="page-home">
+   <h2 id="greeting">Good evening</h2>
+   <div class="card"><label>I want to hear in</label><select id="hear"></select>
+    <div class="grid" style="margin-top:16px">
+     <button class="blue" style="font-size:18px;padding:22px" onclick="createMeeting()">＋ Create Meeting</button>
+     <div><div class="row"><input id="joinCode" placeholder="Meeting code or link"><button class="blue" style="flex:0" onclick="joinMeeting()">Join</button></div>
+     <p class="muted">Enter the code your host shared.</p></div>
+    </div></div>
+   <div class="card" style="margin-top:18px"><h3>Recent Meetings</h3><div id="recentHome"></div></div>
+  </section>
+  <section id="page-recent" class="hidden"><div class="card"><h2>Recent Meetings</h2><div id="recentList"></div></div></section>
+  <section id="page-files" class="hidden"><div class="card"><h2>Files</h2>
+   <input type="file" id="fileInput"><button class="blue" style="margin-top:10px" onclick="uploadFile()">Upload file</button>
+   <div id="filesList"></div></div></section>
+  <section id="page-settings" class="hidden"><div class="card"><h2>Settings</h2>
+   <label>Display name</label><input id="setName"><label>Default language I want to hear in</label><select id="setHear"></select>
+   <label><input type="checkbox" id="setCaptions" style="width:auto"> Captions on by default</label>
+   <label><input type="checkbox" id="setMic" style="width:auto"> Microphone on when joining</label>
+   <label><input type="checkbox" id="setCam" style="width:auto"> Camera on when joining</label>
+   <button class="blue" onclick="saveSettings()">Save settings</button> <span id="saved"></span></div></section>
+ </main>
+ <aside class="card agent"><h3>AI Agent <span class="dot"></span> Ready</h3>
+  <button class="ghost" onclick="agentTask('summary')">Summarize</button>
+  <button class="ghost" onclick="agentTask('action')">Action items</button>
+  <button class="ghost" onclick="agentTask('report')">Make report</button>
+  <label>Ask the agent</label><textarea id="agentQ" rows="3" placeholder="Ask in any language..."></textarea>
+  <button class="blue" onclick="agentTask('explain')">Explain / Ask</button>
+  <div class="agentout" id="agentOut">I can summarize, make action items and reports, and explain points.</div></aside>
+ </div></div>
+</section>
+
+<section id="roomView" class="room hidden">
+ <div class="stage" id="stage" data-n="1"></div>
+ <div class="caption" id="caption"></div>
+ <div class="hearpill"><label style="color:#fff;margin:0">I want to hear in:&nbsp;</label><select id="roomHear"></select></div>
+ <div class="controls">
+  <button id="btnMute" onclick="toggleMute()">🎤 Mute</button><button id="btnVideo" onclick="toggleVideo()">🎥 Video</button>
+  <button onclick="openPanel('participants')">👥 Participants</button><button onclick="openPanel('chat')">💬 Chat</button>
+  <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnCap" class="on" onclick="toggleCaptions()">CC Captions</button>
+  <button id="btnRecord" onclick="toggleRecord()">● Record</button><button onclick="invite()">🔗 Invite</button>
+  <button onclick="openPanel('agent')">✨ AI Agent</button><button class="red" onclick="leave()">Leave</button>
+ </div>
+</section>
+<div id="drawer" class="drawer hidden"></div><div id="modal" class="modal hidden"></div>
+<script>
+const $=id=>document.getElementById(id);
+const LANGS=[["ur","Urdu"],["en","English"],["ja","Japanese"],["es","Spanish"],["ar","Arabic"],["hi","Hindi"],["fr","French"],["de","German"],["zh","Chinese"],["ko","Korean"],["tr","Turkish"],["fa","Persian"],["ru","Russian"],["it","Italian"],["pt","Portuguese"],["bn","Bengali"],["pa","Punjabi"],["ps","Pashto"],["la","Latin"]];
+let token=localStorage.getItem("ct_token")||"", user=JSON.parse(localStorage.getItem("ct_user")||"null");
+let ws=null,code="",isHost=false,clientId=Math.random().toString(36).slice(2,10),roster=[],localStream=null,pcs={},remoteStreams={};
+let muted=false,camOn=false,hand=false,captionsOn=true,transcript=[],chatLog=[],started=0,recorder=null,recorded=false,recognition=null,lastCaptionSeq=0,shownCaptionSeq=0;
+const translateCache=new Map(),translateInflight=new Map();let ttsQueue=Promise.resolve();
+async function translateCached(text,target){let key=target+'|'+text;if(translateCache.has(key))return translateCache.get(key);
+ if(translateInflight.has(key))return translateInflight.get(key);
+ let p=api('/api/translate',{method:'POST',body:{text,target}}).then(d=>{translateCache.set(key,d);if(translateCache.size>300)translateCache.delete(translateCache.keys().next().value);return d}).finally(()=>translateInflight.delete(key));
+ translateInflight.set(key,p);return p}
+for(const id of ["hear","roomHear","setHear"]) $(id).innerHTML=LANGS.map(l=>`<option value="${l[0]}">${l[1]}</option>`).join("");
+$("hear").value=localStorage.getItem("ct_hear")||"ur";$("roomHear").value=$("hear").value;$("setHear").value=$("hear").value;
+function toast(t){let d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
+async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+token};if(opt.body&&typeof opt.body==="object"&&!(opt.body instanceof FormData)){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(opt.body)}
+ let r;try{r=await fetch(path,opt)}catch(e){throw new Error("CrossTalk server is not online yet. Please open the hosted CrossTalk link, then try again.")}
+ let d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Something went wrong. Please try again.");return d}
+let authMode="login";
+function toggleAuthMode(){authMode=authMode==="login"?"signup":"login";$("loginErr").textContent="";
+ $("nameRow").classList.toggle("hidden",authMode!=="signup");
+ $("primaryAuthBtn").textContent=authMode==="signup"?"Create account":"Log in";
+ $("toggleAuthBtn").textContent=authMode==="signup"?"Already have an account? Log in":"New here? Create account";
+ if(authMode==="signup"){$("email").value="";$("password").value="";$("name").focus()}
+ else{$("email").value="demo@crosstalk.app";$("password").value="demo1234"}}
+function primaryAuth(){return authMode==="signup"?signup():login()}
+async function login(){if(!$("email").value.trim()||!$("password").value){$("loginErr").textContent="Please enter your email and password.";return}
+ try{let d=await api("/api/auth/login",{method:"POST",body:{email:$("email").value.trim(),password:$("password").value}});enter(d)}catch(e){$("loginErr").textContent=e.message}}
+async function signup(){if(!$("name").value.trim()){$("loginErr").textContent="Please enter your name.";$("name").focus();return}
+ if(!$("email").value.trim()||$("password").value.length<6){$("loginErr").textContent="Please enter an email and a password of at least 6 characters.";return}
+ try{let d=await api("/api/auth/signup",{method:"POST",body:{name:$("name").value.trim(),email:$("email").value.trim(),password:$("password").value}});enter(d)}catch(e){$("loginErr").textContent=e.message}}
+function enter(d){token=d.token;user=d.user;localStorage.setItem("ct_token",token);localStorage.setItem("ct_user",JSON.stringify(user));showApp()}
+function logout(){localStorage.removeItem("ct_token");localStorage.removeItem("ct_user");location.reload()}
+function showApp(){$("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("who").textContent=user.name;
+ let h=new Date().getHours();$("greeting").textContent=(h<12?"Good morning":h<17?"Good afternoon":"Good evening")+", "+user.name;
+ $("setName").value=localStorage.getItem("ct_name")||user.name;captionsOn=localStorage.getItem("ct_cap")!=="0";
+ loadRecent();loadFiles();
+ let join=new URLSearchParams(location.search).get("join");if(join)$("joinCode").value=join;}
+function showPage(p){for(const x of["home","recent","files","settings"])$("page-"+x).classList.toggle("hidden",x!==p);if(p==="recent")loadRecent();if(p==="files")loadFiles()}
+function saveSettings(){localStorage.setItem("ct_name",$("setName").value);localStorage.setItem("ct_hear",$("setHear").value);localStorage.setItem("ct_cap",$("setCaptions").checked?"1":"0");
+ localStorage.setItem("ct_mic",$("setMic").checked?"1":"0");localStorage.setItem("ct_cam",$("setCam").checked?"1":"0");
+ $("hear").value=$("setHear").value;$("saved").textContent="Saved ✓"}
+$("setCaptions").checked=localStorage.getItem("ct_cap")!=="0";$("setMic").checked=localStorage.getItem("ct_mic")!=="0";$("setCam").checked=localStorage.getItem("ct_cam")==="1";
+
+async function createMeeting(){try{let d=await api("/api/meetings/create",{method:"POST"});startRoom(d.code,true)}catch(e){toast(e.message)}}
+function parseCode(v){v=(v||"").trim();try{let u=new URL(v);return u.searchParams.get("join")||v}catch(e){let m=v.match(/[A-Za-z0-9]{3}-[A-Za-z0-9]{3}/);return m?m[0]:v}}
+async function joinMeeting(){let c=parseCode($("joinCode").value);if(!c){toast("Please enter the meeting code.");return}
+ try{let d=await api("/api/meetings/"+encodeURIComponent(c)+"/exists");
+ if(!d.exists){showModal(`<h3>Meeting not found</h3><p>Please check the code and try again.</p><button class="blue" onclick="closeModal()">OK</button>`);return}
+ startRoom(c.toUpperCase(),false)}catch(e){toast(e.message)}}
+function showModal(h){$("modal").innerHTML=`<div class="card">${h}</div>`;$("modal").classList.remove("hidden")}
+function closeModal(){$("modal").classList.add("hidden")}
+async function getMedia(){try{localStream=await navigator.mediaDevices.getUserMedia({audio:true,video:localStorage.getItem("ct_cam")==="1"});
+ camOn=localStream.getVideoTracks().some(t=>t.enabled);muted=localStorage.getItem("ct_mic")==="0";
+ localStream.getAudioTracks().forEach(t=>t.enabled=!muted);}catch(e){localStream=null;muted=true;toast("Microphone is off. You can still listen and chat.")}updateButtons()}
+async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];started=Date.now();recorded=false;
+ $("appView").classList.add("hidden");$("roomView").classList.remove("hidden");$("roomHear").value=$("hear").value;
+ await getMedia();renderTiles();connectWS(host?"create":"join");
+ if(!host)showModal(`<h3>Waiting room</h3><p>Waiting for the host to let you in...</p><button class="ghost" onclick="leave()">Cancel</button>`);
+ else setTimeout(invite,600);
+ startRecognition();}
+function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(code)}`);
+ ws.onopen=()=>ws.send(JSON.stringify({type:kind,clientId,name:localStorage.getItem("ct_name")||user.name,hear:$("roomHear").value,muted}));
+ ws.onmessage=async e=>{let m=JSON.parse(e.data);
+  if(m.type==="not_found"){showModal(`<h3>Meeting not found</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
+  if(m.type==="waiting"){/* modal already */}
+  if(m.type==="join_request"&&isHost){showModal(`<h3>${m.name} wants to join</h3><p>Hears in: ${m.hear}</p><div class="row"><button class="blue" onclick="admit('${m.id}')">Accept</button><button class="ghost" onclick="decline('${m.id}')">Decline</button></div>`)}
+  if(m.type==="admitted"){closeModal();roster=m.roster||[];ws.send(JSON.stringify({type:"admitted_ack"}));renderTiles();syncPeers();toast("Connected — code "+code)}
+  if(m.type==="declined"){showModal(`<h3>Request declined</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
+  if(m.type==="roster"){roster=m.roster||[];renderTiles();syncPeers()}
+  if(m.type==="chat"){chatLog.push(m);transcript.push({name:m.name,text:m.text});showChatLine(m)}
+  if(m.type==="line"){if(m.final||(!m.interim&&!m.chunk))transcript.push({name:m.name,text:m.full||m.text});receiveLine(m)}
+  if(m.type==="signal"){handleSignal(m)}
+  if(m.type==="force_mute"){muted=true;localStream?.getAudioTracks().forEach(t=>t.enabled=false);updateButtons();toast("The host muted you.")}
+  if(m.type==="removed"||m.type==="ended"){showModal(`<h3>Meeting ended</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
+ };
+ ws.onclose=()=>{if(!$("roomView").classList.contains("hidden"))setTimeout(()=>{if(ws&&ws.readyState>1)connectWS(isHost?"create":"join")},2000)};
+ // guest retry handshake
+ let iv=setInterval(()=>{if(!ws||ws.readyState>1){clearInterval(iv);return}if(!isHost&&roster.length===0)ws.send(JSON.stringify({type:"ping_status"}))},3000);
+}
+function admit(id){ws.send(JSON.stringify({type:"admit",id}));closeModal();toast("Guest is joining...")}
+function decline(id){ws.send(JSON.stringify({type:"decline",id}));closeModal()}
+function sendWS(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))}
+function renderTiles(){let people=roster.length?roster:[{id:clientId,name:user.name,host:isHost,muted}];
+ if(!people.some(p=>p.id===clientId))people=[{id:clientId,name:user.name,host:isHost,muted},...people];
+ $("stage").dataset.n=Math.min(9,people.length);
+ $("stage").innerHTML=people.map(p=>`<div class="tile" id="tile-${p.id}">${p.id===clientId&&localStream&&camOn?`<video autoplay muted playsinline id="localVideo"></video>`:remoteStreams[p.id]?`<video autoplay playsinline id="v-${p.id}"></video>`:`<div class="avatar">${(p.name||"?")[0].toUpperCase()}</div>`}
+ <span class="tname">${p.name}${p.id===clientId?" (You)":""}${p.host?" • Host":""} ${p.muted?"🔇":""} ${p.hand?"✋":""}</span></div>`).join("");
+ if(localStream&&$("localVideo"))$("localVideo").srcObject=localStream;
+ for(let id in remoteStreams){let v=$("v-"+id);if(v)v.srcObject=remoteStreams[id]}}
+function syncPeers(){for(const p of roster){if(p.id!==clientId&&!pcs[p.id])makePeer(p.id,clientId<p.id)}}
+function makePeer(id,offerer){let pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
+ localStream?.getTracks().forEach(t=>pc.addTrack(t,localStream));
+ pc.onicecandidate=e=>{if(e.candidate)sendWS({type:"signal",to:id,data:{ice:e.candidate}})};
+ pc.ontrack=e=>{remoteStreams[id]=e.streams[0];renderTiles()};
+ if(offerer)pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}}));}
+async function handleSignal(m){let id=m.from;if(!pcs[id])makePeer(id,false);let pc=pcs[id];
+ if(m.data.sdp){await pc.setRemoteDescription(m.data.sdp);if(m.data.sdp.type==="offer"){let a=await pc.createAnswer();await pc.setLocalDescription(a);sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}}
+ if(m.data.ice)try{await pc.addIceCandidate(m.data.ice)}catch(e){}}
+function updateButtons(){$("btnMute").textContent=muted?"🔇 Unmute":"🎤 Mute";$("btnVideo").textContent=camOn?"🎥 Stop Video":"🎥 Start Video";
+ $("btnHand").textContent=hand?"✋ Lower Hand":"✋ Raise Hand";$("btnCap").classList.toggle("on",captionsOn)}
+function toggleMute(){if(!localStream){toast("Microphone is off.");return}muted=!muted;localStream.getAudioTracks().forEach(t=>t.enabled=!muted);sendWS({type:"mute_state",muted});updateButtons();renderTiles()}
+async function toggleVideo(){if(!localStream){await getMedia();if(!localStream)return}
+ let vt=localStream.getVideoTracks()[0];
+ if(!vt){try{let s=await navigator.mediaDevices.getUserMedia({video:true});vt=s.getVideoTracks()[0];localStream.addTrack(vt);
+   for(let id in pcs)pcs[id].addTrack(vt,localStream);}catch(e){toast("Camera is off.");return}}
+ camOn=!camOn;vt.enabled=camOn;updateButtons();renderTiles()}
+function toggleHand(){hand=!hand;sendWS({type:"hand",hand});updateButtons()}
+function toggleCaptions(){captionsOn=!captionsOn;if(!captionsOn)$("caption").textContent="";updateButtons()}
+$("roomHear").onchange=e=>{localStorage.setItem("ct_hear",e.target.value);sendWS({type:"hear",hear:e.target.value});toast("You will hear in "+e.target.selectedOptions[0].text)};
+function invite(){let link=location.origin+"/?join="+code;
+ showModal(`<h3>Invite people</h3><p>Meeting code</p><h2>${code}</h2><p class="muted" style="word-break:break-all">${link}</p>
+ <div class="row"><button class="blue" onclick="copyText('${code}')">Copy code</button><button class="ghost" onclick="copyText('${link}')">Copy link</button></div>
+ <button class="ghost" style="width:100%;margin-top:10px" onclick="closeModal()">Close</button>`)}
+async function copyText(t){try{await navigator.clipboard.writeText(t)}catch(e){let i=document.createElement("textarea");i.value=t;document.body.appendChild(i);i.select();document.execCommand("copy");i.remove()}toast("Copied ✓")}
+function openPanel(kind){let d=$("drawer");d.classList.remove("hidden");
+ if(kind==="participants")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Participants (${roster.length})</h3>`+
+  roster.map(p=>`<div class="listrow"><span>${p.name} ${p.host?"(Host)":""} ${p.muted?"🔇":""} ${p.hand?"✋":""}<br><small class="muted">Hears in ${p.hear}</small></span>
+  ${isHost&&p.id!==clientId?`<span><button class="ghost" onclick="sendWS({type:'host_mute',id:'${p.id}'})">Mute</button> <button class="ghost" onclick="sendWS({type:'host_remove',id:'${p.id}'})">Remove</button></span>`:""}</div>`).join("");
+ if(kind==="chat")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Chat</h3><div id="chatBox"></div>
+  <div class="row"><input id="chatInput" placeholder="Type a message"><button class="blue" style="flex:0" onclick="sendChat()">Send</button></div>`;
+ if(kind==="agent")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>AI Agent <span class="dot"></span> Ready</h3>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('summary','drawerOut')">Summarize</button>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('action','drawerOut')">Action items</button>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('report','drawerOut')">Make report</button>
+  <textarea id="drawerQ" rows="3" placeholder="Ask in any language..."></textarea>
+  <button class="blue" style="width:100%;margin:6px 0" onclick="agentTask('explain','drawerOut')">Explain / Ask</button>
+  <div class="agentout" id="drawerOut"></div>`;
+ chatLog.forEach(showChatLine);}
+function closeDrawer(){$("drawer").classList.add("hidden")}
+function sendChat(){let t=$("chatInput").value.trim();if(!t)return;$("chatInput").value="";
+ let m={type:"chat",text:t,name:user.name,from:clientId};chatLog.push(m);transcript.push({name:user.name,text:t});showChatLine(m);sendWS(m)}
+async function showChatLine(m){let box=$("chatBox");if(!box)return;let div=document.createElement("div");div.className="listrow";
+ let text=m.text;if(m.from!==clientId){try{let d=await translateCached(m.text,$("roomHear").value);text=d.translated}catch(e){}}
+ div.innerHTML=`<span><b>${m.name}:</b> ${text}${text!==m.text?`<br><small class="muted">Original: ${m.text}</small>`:""}</span>`;box.appendChild(div)}
+function chunkCut(t){ // safe early cut: clause punctuation, or a long run of words/chars
+ let m=t.match(/^.{4,}?[。！？]/)||t.match(/^.{6,}?[.!?;؛،,](\s|$)/);if(m)return m[0].length;
+ let words=t.split(/\s+/);if(words.length>=12)return words.slice(0,10).join(" ").length+1;
+ if(!/\s/.test(t)&&t.length>=42)return 30;return 0}
+function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return;
+ recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.maxAlternatives=1;
+ let uid=0,sentPrefix="",lastPreview="",lastPreviewAt=0;
+ recognition.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){let t=e.results[i][0].transcript.trim();if(!t||muted)continue;
+   if(e.results[i].isFinal){
+     let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();
+     transcript.push({name:user.name,text:t});
+     sendWS({type:"line",text:rest,full:t,final:true,uid});
+     uid++;sentPrefix="";lastPreview="";lastPreviewAt=0;
+   }else{
+     let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();if(!rest)continue;
+     let cut=chunkCut(rest);
+     if(cut>0&&cut<rest.length){let chunk=rest.slice(0,cut).trim();
+       if(chunk){sendWS({type:"line",text:chunk,chunk:true,uid});sentPrefix=t.slice(0,sentPrefix.length+cut);lastPreview="";continue}}
+     let now=Date.now(); // caption-first preview, throttled + deduped, no voice yet
+     if(rest!==lastPreview&&rest.length>=2&&now-lastPreviewAt>=400){
+       lastPreview=rest;lastPreviewAt=now;sendWS({type:"line",text:rest,interim:true,uid})}
+   }}};
+ recognition.onend=()=>{if(!$("roomView").classList.contains("hidden")&&!muted)try{recognition.start()}catch(e){}};
+ try{recognition.start()}catch(e){}}
+async function receiveLine(m){if(!m.text)return;let seq=++lastCaptionSeq;let target=$("roomHear").value;
+ try{let d=await translateCached(m.text,target);
+  if(seq<shownCaptionSeq)return;shownCaptionSeq=seq; // drop stale interim translations
+  if(captionsOn)$("caption").textContent=m.name+": "+d.translated; // caption first
+  if(!m.interim)speakBackend(d.translated,target); // voice only for chunk/final, queued in order
+ }catch(e){if(seq>=shownCaptionSeq&&captionsOn)$("caption").textContent=m.name+": "+m.text}}
+function speakBackend(text,lang){ // split long text so first voice starts sooner; queue prevents overlap
+ let parts=text.match(/[^.!?。！？]+[.!?。！？]?/g)||[text];
+ for(let part of parts){part=part.trim();if(!part)continue;
+  while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<60)cut=180;queueSpeak(part.slice(0,cut),lang);part=part.slice(cut).trim()}
+  if(part)queueSpeak(part,lang)}}
+function queueSpeak(text,lang){ttsQueue=ttsQueue.then(()=>playSpeak(text,lang)).catch(()=>{});return ttsQueue}
+async function playSpeak(text,lang){document.querySelectorAll("video").forEach(v=>{if(v.id!=="localVideo")v.volume=.15});
+ try{await new Promise((resolve,reject)=>{ // streamed GET: playback can start before full audio downloads
+   let a=new Audio("/api/tts?lang="+encodeURIComponent(lang)+"&text="+encodeURIComponent(text));let done=false;
+   let finish=ok=>{if(!done){done=true;ok?resolve():reject(new Error("tts"))}};
+   a.onended=()=>finish(true);a.onerror=()=>finish(a.currentTime>0.2);
+   setTimeout(()=>finish(true),Math.max(8000,text.length*220));
+   a.play().catch(()=>finish(false))});
+ }catch(e){await new Promise(resolve=>{try{let u=new SpeechSynthesisUtterance(text);
+   u.lang={ur:"ur-PK",ja:"ja-JP",es:"es-ES",ar:"ar-SA",en:"en-US"}[lang]||lang;
+   u.onend=resolve;u.onerror=resolve;speechSynthesis.speak(u);setTimeout(resolve,Math.max(8000,text.length*220))}catch(_){resolve()}})}
+ document.querySelectorAll("video").forEach(v=>v.volume=1)}
+function toggleRecord(){if(recorder&&recorder.state==="recording"){recorder.stop();$("btnRecord").textContent="● Record";return}
+ if(!localStream){toast("Recording needs microphone or camera access.");return}
+ if(!confirm("Record this meeting? Everyone should agree."))return;
+ recorder=new MediaRecorder(localStream);let chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);
+ recorder.onstop=async()=>{recorded=true;let blob=new Blob(chunks,{type:"audio/webm"});
+   let fd=new FormData();fd.append("file",blob,"CrossTalk-recording-"+code+".webm");
+   try{await api("/api/files",{method:"POST",body:fd});toast("Recording saved to Files ✓")}catch(e){toast("Recording could not be saved.")}};
+ recorder.start();$("btnRecord").textContent="■ Stop Recording";toast("Recording...")}
+async function leave(silent){try{sendWS({type:"leave"})}catch(e){}
+ if(transcript.length||isHost){try{await api("/api/history",{method:"POST",body:{code,title:"Meeting "+code,duration:Math.round((Date.now()-started)/1000),
+   participants:roster.map(p=>p.name),transcript,recorded}})}catch(e){}}
+ try{recognition?.stop()}catch(e){} localStream?.getTracks().forEach(t=>t.stop());
+ for(let id in pcs)pcs[id].close();pcs={};remoteStreams={};roster=[];try{ws?.close()}catch(e){}
+ $("roomView").classList.add("hidden");closeDrawer();closeModal();showApp()}
+async function agentTask(task,outId="agentOut"){let q=(outId==="drawerOut"?$("drawerQ")?.value:$("agentQ")?.value)||"";
+ $(outId).textContent="Working...";
+ try{let d=await api("/api/agent",{method:"POST",body:{task,transcript,question:q}});
+  $(outId).textContent=d.result+(d.savedFileId?"\n\nSaved to Files ✓":"");loadFiles();
+ }catch(e){$(outId).textContent=e.message}}
+async function loadRecent(){try{let rows=await api("/api/history");
+ let html=rows.length?rows.map(r=>`<div class="listrow"><span><b>${r.title}</b><br><small class="muted">${new Date(r.ended*1000).toLocaleString()} • ${r.participants.join(", ")}</small>
+ <br>${r.recorded?"🎙 Recording saved in Files":"📝 Transcript"}<br><small>${r.transcript.map(t=>t.name+": "+t.text).join("<br>")}</small></span>
+ <span><button class="ghost" onclick="downloadTranscript(${r.id})">Download</button> <button class="ghost" onclick="delRecent(${r.id})">Delete</button></span></div>`).join(""):'<p class="muted">No recent meetings yet.</p>';
+ $("recentList").innerHTML=html;$("recentHome").innerHTML=html;window._recent=rows}catch(e){}}
+function downloadTranscript(id){let r=window._recent.find(x=>x.id===id);let blob=new Blob([r.transcript.map(t=>t.name+": "+t.text).join("\n")],{type:"text/plain"});
+ let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="CrossTalk-transcript-"+r.code+".txt";a.click()}
+async function delRecent(id){await api("/api/history/"+id,{method:"DELETE"});loadRecent()}
+async function loadFiles(){try{let rows=await api("/api/files");
+ $("filesList").innerHTML=rows.length?rows.map(f=>`<div class="listrow"><span><b>${f.name}</b><br><small class="muted">${f.kind} • ${Math.round(f.size/1024)} KB • ${new Date(f.created*1000).toLocaleString()}</small></span>
+ <span><button class="ghost" onclick="openFile(${f.id},'${f.name.replace(/'/g,"")}')">Open</button> <button class="ghost" onclick="delFile(${f.id})">Delete</button></span></div>`).join(""):'<p class="muted">No files yet.</p>'}catch(e){}}
+async function uploadFile(){let f=$("fileInput").files[0];if(!f){toast("Choose a file first.");return}
+ let fd=new FormData();fd.append("file",f);try{await api("/api/files",{method:"POST",body:fd});toast("Uploaded ✓");loadFiles()}catch(e){toast(e.message)}}
+async function openFile(id,name){let r;try{r=await fetch("/api/files/"+id,{headers:{Authorization:"Bearer "+token}})}catch(e){toast("CrossTalk server is not online yet. Please open the hosted CrossTalk link, then try again.");return}
+ if(!r.ok){toast("This file could not be opened.");return}let blob=await r.blob();
+ let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.target="_blank";a.click()}
+async function delFile(id){await api("/api/files/"+id,{method:"DELETE"});loadFiles()}
+document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeDrawer()}
+ if(e.key==="Enter"&&document.activeElement.id==="joinCode")joinMeeting();
+ if(e.key==="Enter"&&document.activeElement.id==="password")primaryAuth();
+ if(e.key==="Enter"&&document.activeElement.id==="chatInput")sendChat();});
+if(token&&user)showApp();
+</script></body></html>
