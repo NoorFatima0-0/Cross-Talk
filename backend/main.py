@@ -21,8 +21,6 @@ def init():
     CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,user_id INTEGER,code TEXT,title TEXT,ended REAL,duration INTEGER,participants TEXT,transcript TEXT,recorded INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,path TEXT,size INTEGER,created REAL,kind TEXT);
     """)
-    if not c.execute("SELECT id FROM users WHERE email='demo@crosstalk.app'").fetchone():
-        c.execute("INSERT INTO users(email,name,pass) VALUES(?,?,?)", ("demo@crosstalk.app","Noor",hashpw("demo1234")))
     c.commit(); c.close()
 
 def hashpw(p, salt=None):
@@ -72,6 +70,113 @@ def detect_local(text):
     if any("\uac00"<=c<="\ud7af" for c in text): return "ko"
     if any("\u0900"<=c<="\u097f" for c in text): return "hi"
     return "auto"
+# ---------- natural spoken style (Roman Urdu mix; other languages colloquial) ----------
+# Noor's rule: NOT pure formal Urdu. Captions for Urdu are Roman Urdu mixed with
+# English words (meeting, report, budget stay English); spoken voice keeps Urdu
+# script for correct pronunciation but with common spoken words. Other languages:
+# natural wording, common English technical terms kept. Best-effort: Urdu script
+# omits short vowels, so transliteration uses a common-word dictionary first and
+# letter mapping after; Google romanization is used when the provider returns it.
+_UR_SPOKEN=[("براہ کرم","پلیز"),("براہِ کرم","پلیز"),("آغاز","شروع"),("اختتام","ختم"),
+("ارسال کریں","بھیج دیں"),("ارسال کر دیں","بھیج دیں"),("موصول ہوا","مل گیا"),("موصول ہوئی","مل گئی"),
+("فراہم کریں","دے دیں"),("ملاقات","meeting"),("میٹنگ","meeting"),("رپورٹ","report"),("بجٹ","budget"),
+("ای میل","email"),("ایمیل","email"),("فائل","file"),("لنک","link"),("اسکرین شیئر","screen share"),
+("اسکرین","screen"),("کیمرہ","camera"),("چیٹ","chat"),("سمری","summary"),("خلاصہ","summary"),
+("پروجیکٹ","project"),("پریزنٹیشن","presentation"),("ڈیڈ لائن","deadline"),("ٹیم","team"),
+("کلائنٹ","client"),("آن لائن","online"),("اپ ڈیٹ","update"),("اپڈیٹ","update"),("ڈاؤن لوڈ","download"),
+("اپ لوڈ","upload"),("لاگ ان","login"),("پاس ورڈ","password"),("کوڈ","code"),("ویڈیو","video"),
+("آڈیو","audio"),("مائیک","mic"),("کمپیوٹر","computer"),("موبائل","mobile"),("انٹرنیٹ","internet"),
+("ویب سائٹ","website"),("ایپ","app"),("سافٹ ویئر","software"),("ہارڈ ویئر","hardware"),("ڈیٹا","data"),
+("سسٹم","system"),("نیٹ ورک","network"),("سرور","server"),("اکاؤنٹ","account"),("میسج","message"),
+("پیغام","message"),("کال","call"),("شیئر","share"),("سلائیڈ","slide"),("ڈاکومنٹ","document"),
+("دستاویز","document"),("ٹاسک","task"),("کام","kaam")]
+_UR_WORDS={"ہے":"hai","ہیں":"hain","ہوں":"hun","ہو":"ho","ہوگا":"hoga","ہوگی":"hogi","ہوئے":"hue",
+"کا":"ka","کی":"ki","کے":"ke","کو":"ko","میں":"mein","سے":"se","پر":"par","اور":"aur","یا":"ya",
+"یہ":"ye","وہ":"wo","اس":"is","اُس":"us","ان":"in","اُن":"un","نہیں":"nahi","نہ":"na","بھی":"bhi",
+"تو":"to","کہ":"ke","جو":"jo","جب":"jab","اب":"ab","ابھی":"abhi","پھر":"phir","بہت":"bohat",
+"اچھا":"acha","ٹھیک":"theek","شکریہ":"shukriya","براہ":"barah","کرم":"karam","پلیز":"please",
+"کر":"kar","کرو":"karo","کریں":"karein","کرنا":"karna","کرتا":"karta","کرتی":"karti","کرتے":"karte",
+"کیا":"kya","کیوں":"kyun","کیسے":"kaise","کب":"kab","کہاں":"kahan","کون":"kaun","کتنا":"kitna",
+"میرا":"mera","میری":"meri","میرے":"mere","تمہارا":"tumhara","آپ":"aap","آپکا":"aapka","ہم":"hum",
+"تم":"tum","میں نے":"mein ne","نے":"ne","لیے":"liye","ساتھ":"saath","بعد":"baad","پہلے":"pehle",
+"آج":"aaj","کل":"kal","وقت":"waqt","دن":"din","رات":"raat","صبح":"subha","شام":"shaam",
+"شروع":"shuru","ختم":"khatam","بھیج":"bhej","بھیجیں":"bhejein","دیں":"dein","دو":"do","دے":"de",
+"لیں":"lein","لو":"lo","آؤ":"aao","جاؤ":"jao","رکو":"ruko","سنو":"suno","دیکھو":"dekho","بتاؤ":"batao",
+"بتائیں":"batayein","سمجھ":"samajh","سمجھایا":"samjhaya","بات":"baat","باتیں":"baatein","لوگ":"log",
+"بندہ":"banda","دوست":"dost","سر":"sir","استاد":"teacher","طالب":"student","علم":"ilm",
+"ضروری":"zaroori","مسئلہ":"masla","حل":"hal","سوال":"sawal","جواب":"jawab","مثال":"misal",
+"جیسے":"jaise","ایسے":"aise","ویسے":"waise","لیکن":"lekin","مگر":"magar","اگر":"agar","ورنہ":"warna",
+"چاہیے":"chahiye","چاہتا":"chahta","چاہتی":"chahti","سکتا":"sakta","سکتی":"sakti","سکتے":"sakte",
+"رہا":"raha","رہی":"rahi","رہے":"rahe","گیا":"gaya","گئی":"gayi","گئے":"gaye","آیا":"aya","آئی":"ayi",
+"مل":"mil","ملا":"mila","ملی":"mili","دیا":"diya","دی":"di","لیا":"liya","لی":"li",
+"بڑا":"bara","بڑی":"bari","چھوٹا":"chhota","چھوٹی":"chhoti","نیا":"naya","نئی":"nayi","پرانا":"purana",
+"سب":"sab","ہر":"har","کچھ":"kuch","کوئی":"koi","ایک":"ek","دو":"do","تین":"teen","چار":"chaar",
+"پانچ":"paanch","پیسے":"paise","پیسہ":"paisa","قیمت":"qeemat","مہنگا":"mehnga","سستا":"sasta",
+"گھر":"ghar","شہر":"sheher","ملک":"mulk","زبان":"zuban","انگریزی":"English","اردو":"Urdu",
+"جاپانی":"Japanese","ہسپانوی":"Spanish","عربی":"Arabic","ترجمہ":"translation","آواز":"awaz",
+"سننا":"sunna","بولنا":"bolna","بولیں":"bolein","سنیں":"sunein","دکھاؤ":"dikhao","دکھائیں":"dikhayein",
+"تیار":"tayyar","مکمل":"complete","نامکمل":"incomplete","صحیح":"sahi","غلط":"ghalat","آسان":"asaan",
+"مشکل":"mushkil","جلدی":"jaldi","آہستہ":"aahista","دیر":"dair","فوراً":"foran","ہمیشہ":"hamesha",
+"کبھی":"kabhi","شاید":"shayad","ضرور":"zaroor","بس":"bas","صرف":"sirf","زیادہ":"zyada","کم":"kam",
+"اوپر":"upar","نیچے":"neeche","اندر":"andar","باہر":"bahar","یہاں":"yahan","وہاں":"wahan",
+"ادھر":"idhar","ادھر":"udhar","قریب":"qareeb","دور":"door","سامنے":"samne","پیچھے":"peeche",
+"کے لیے":"ke liye","کے ساتھ":"ke saath","کے بعد":"ke baad","ہو گیا":"ho gaya","ہو گئی":"ho gayi",
+"کر دیا":"kar diya","کر دیں":"kar dein","بھیج دیں":"bhej dein","بھیج دو":"bhej do","مل گیا":"mil gaya",
+"مل گئی":"mil gayi","چل رہا":"chal raha","چل رہی":"chal rahi","آ رہا":"aa raha","جا رہا":"ja raha",
+"دیکھ لو":"dekh lo","سن لو":"sun lo","بتا دو":"bata do","بتا دیں":"bata dein","سمجھ آئی":"samajh ayi","ہیلو":"hello","انتظار":"intazar","فیصلہ":"faisla","فیصلہ کیا":"faisla kiya","ہیلو":"hello"}
+_UR_CHARS={"ا":"a","آ":"aa","ب":"b","پ":"p","ت":"t","ٹ":"t","ث":"s","ج":"j","چ":"ch","ح":"h","خ":"kh",
+"د":"d","ڈ":"d","ذ":"z","ر":"r","ڑ":"r","ز":"z","ژ":"zh","س":"s","ش":"sh","ص":"s","ض":"z","ط":"t",
+"ظ":"z","ع":"a","غ":"gh","ف":"f","ق":"q","ک":"k","گ":"g","ل":"l","م":"m","ن":"n","ں":"n","و":"o",
+"ہ":"h","ھ":"h","ء":"","ی":"i","ے":"e","ؤ":"o","ئ":"i","ۃ":"t","ٰ":"a","ً":"an","ٌ":"un","ٍ":"in",
+"َ":"a","ُ":"u","ِ":"i","ّ":"","ْ":"","ٔ":"","ٓ":"","۔":".","؟":"?","،":",","؛":";","٪":"%"}
+def _roman_word(w):
+    if w in _UR_WORDS: return _UR_WORDS[w]
+    if all(ord(c)<128 for c in w): return w
+    out=""; chars=list(w)
+    for i,c in enumerate(chars):
+        if c=="و" and i>0 and chars[i-1] not in "اآ": out+="o"
+        elif c=="ی" and i==len(chars)-1 and i>0: out+="i"
+        elif c=="ے": out+="e"
+        else: out+=_UR_CHARS.get(c,c)
+    out=re.sub(r"(.)\1{2,}",r"\1\1",out)
+    return out
+def roman_urdu(text):
+    # multi-word phrases first
+    for ur,ro in sorted(_UR_WORDS.items(),key=lambda x:-len(x[0])):
+        if " " in ur: text=text.replace(ur,ro)
+    parts=re.split(r"(\s+)",text)
+    return "".join(p if p.isspace() else _roman_word(p.strip("۔؟،"))+("." if p.endswith("۔") else "?" if p.endswith("؟") else "," if p.endswith("،") else "") for p in parts).strip()
+# other languages: keep common English tech terms (post-replace translated forms)
+_TECH_POST={
+ "ar":[("اجتماع","meeting"),("تقرير","report"),("ميزانية","budget"),("بريد إلكتروني","email"),("ملف","file"),("رابط","link"),("شاشة","screen"),("كاميرا","camera"),("دردشة","chat"),("مشروع","project"),("عرض تقديمي","presentation"),("فريق","team"),("عميل","client"),("فيديو","video"),("صوت","audio"),("حاسوب","computer"),("هاتف","mobile"),("مشاركة","share")],
+ "hi":[("बैठक","meeting"),("रिपोर्ट","report"),("बजट","budget"),("ईमेल","email"),("फ़ाइल","file"),("लिंक","link"),("स्क्रीन","screen"),("कैमरा","camera"),("चैट","chat"),("प्रोजेक्ट","project"),("प्रेज़ेंटेशन","presentation"),("टीम","team"),("क्लाइंट","client"),("वीडियो","video"),("ऑडियो","audio"),("कंप्यूटर","computer"),("मोबाइल","mobile"),("शेयर","share")],
+ "ja":[("会議","meeting"),("レポート","report"),("予算","budget"),("メール","email"),("ファイル","file"),("リンク","link"),("画面","screen"),("カメラ","camera"),("チャット","chat"),("プロジェクト","project"),("プレゼンテーション","presentation"),("チーム","team"),("クライアント","client"),("ビデオ","video"),("音声","audio"),("共有","share")],
+ "es":[("reunión","meeting"),("informe","report"),("presupuesto","budget"),("correo electrónico","email"),("archivo","file"),("enlace","link"),("pantalla","screen"),("cámara","camera"),("chat","chat"),("proyecto","project"),("presentación","presentation"),("equipo","team"),("cliente","client"),("compartir","share")],
+ "fr":[("réunion","meeting"),("rapport","report"),("budget","budget"),("e-mail","email"),("fichier","file"),("lien","link"),("écran","screen"),("caméra","camera"),("projet","project"),("présentation","presentation"),("équipe","team"),("partager","share")],
+ "de":[("Besprechung","meeting"),("Bericht","report"),("Budget","budget"),("E-Mail","email"),("Datei","file"),("Link","link"),("Bildschirm","screen"),("Kamera","camera"),("Projekt","project"),("Präsentation","presentation"),("Team","team"),("teilen","share")],
+}
+def style_translation(out,target,roman_hint=""):
+    """Return (caption_text, spoken_text). Urdu caption = Roman Urdu mix;
+    spoken = natural Urdu script. Others: colloquial with English tech terms."""
+    if target=="ur":
+        spoken=out
+        for a,b in _UR_SPOKEN: spoken=spoken.replace(a,b)
+        spoken=spoken.replace("kaam","کام")
+        if roman_hint and re.search(r"[A-Za-z]",roman_hint):
+            cap=roman_hint
+            for a,b in [("barah-e-karam","please"),("barah e karam","please"),("aaghaz","shuru"),
+                        ("ikhtitam","khatam"),("mulaqat","meeting"),("khulasa","summary"),
+                        ("paigham","message"),("dastaveez","document"),("taakheer","dair")]:
+                cap=re.sub(re.escape(a),b,cap,flags=re.I)
+            # ensure English tech terms from spoken replacements appear in caption
+            for a,b in _UR_SPOKEN:
+                if b.isascii() and a in out: cap=re.sub(r"\b"+re.escape(roman_urdu(a))+r"\b",b,cap,flags=re.I)
+        else:
+            cap=roman_urdu(spoken)
+        return cap,spoken
+    text=out
+    for a,b in _TECH_POST.get(target,[]): text=text.replace(a,b)
+    return text,text
 def translate_sync(text,target):
     # Optional owner key in server env only (never sent to frontend)
     gkey=os.environ.get("GOOGLE_TRANSLATE_API_KEY")
@@ -80,7 +185,7 @@ def translate_sync(text,target):
             body=json.dumps({"q":text,"target":target,"format":"text"}).encode()
             req=urllib.request.Request(f"https://translation.googleapis.com/language/translate/v2?key={gkey}",data=body,headers={"Content-Type":"application/json"})
             d=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())["data"]["translations"][0]
-            return d["translatedText"],d.get("detectedSourceLanguage","auto"),"online"
+            return d["translatedText"],d.get("detectedSourceLanguage","auto"),"online",""
         except Exception: pass
     libre=os.environ.get("LIBRETRANSLATE_URL")
     if libre:
@@ -89,25 +194,30 @@ def translate_sync(text,target):
             req=urllib.request.Request(libre.rstrip("/")+"/translate",data=body,headers={"Content-Type":"application/json"})
             d=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())
             det=d.get("detectedLanguage",{}).get("language","auto") if isinstance(d.get("detectedLanguage"),dict) else "auto"
-            return d["translatedText"],det,"online"
+            return d["translatedText"],det,"online",""
         except Exception: pass
     # Keyless chain: Google gtx -> MyMemory
     q=urllib.parse.quote(text)
-    url=f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&q={q}"
+    url=f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&dt=rm&q={q}"
     try:
         req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
         data=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())
         out="".join(seg[0] for seg in data[0] if seg and seg[0])
+        roman=""
+        for seg in data[0]:
+            if seg and not seg[0]:
+                for cand in seg[1:]:
+                    if isinstance(cand,str) and cand and all(ord(c)<128 for c in cand): roman=cand
         detected=data[2] if len(data)>2 else "auto"
-        if out: return out,detected,"online"
+        if out: return out,detected,"online",roman
     except Exception: pass
     try:
         url2=f"https://api.mymemory.translated.net/get?q={q}&langpair=autodetect|{target}"
         data=json.loads(urllib.request.urlopen(url2,timeout=4).read().decode())
         out=data["responseData"]["translatedText"]
-        if out and "MYMEMORY WARNING" not in out: return out,detect_local(text),"online"
+        if out and "MYMEMORY WARNING" not in out: return out,detect_local(text),"online",""
     except Exception: pass
-    return text,detect_local(text),"unavailable"
+    return text,detect_local(text),"unavailable",""
 
 _translate_cache={}; _translate_inflight={}
 @app.post("/api/translate")
@@ -119,8 +229,9 @@ async def translate(req: Request):
     task=_translate_inflight.get(key)
     if task is None:
         async def run():
-            out,det,src=await asyncio.to_thread(translate_sync,text,target)
-            return {"translated":out,"detected":det,"detectedName":LANGS.get(det,det),"source":src}
+            out,det,src,roman=await asyncio.to_thread(translate_sync,text,target)
+            cap,spoken=style_translation(out,target,roman) if src=="online" else (out,out)
+            return {"translated":cap,"spoken":spoken,"detected":det,"detectedName":LANGS.get(det,det),"source":src}
         task=asyncio.ensure_future(run()); _translate_inflight[key]=task
     try:
         result=await task
@@ -241,6 +352,40 @@ def agent_local(task,transcript,question=""):
                 +"\n\nFull transcript (all participants):\n" +"\n".join(texts))
     return agent_local("summary",transcript,question)
 
+
+# ---------- LLM brain (Groq, backend key only; rule-based fallback) ----------
+def agent_llm(task,transcript,question="",hear="ur"):
+    key=os.environ.get("GROQ_API_KEY","").strip()
+    if not key: return None
+    lines=_clean_lines(transcript)
+    transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
+    style=("Reply in Roman Urdu mixed with common English words, natural spoken style, not pure formal Urdu."
+           if hear=="ur" else f"Reply in the user's language ({LANGS.get(hear,hear)}), natural style, keep common English technical terms.")
+    system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a multilingual meeting app. "
+            "You can answer general knowledge questions AND questions about the live meeting using the shared transcript below. "
+            "Never invent meeting facts that are not in the transcript; say clearly if something was not discussed. "
+            "Be clear, structured and useful. "+style)
+    if task=="summary":
+        user="Summarize this meeting: main points, decisions, and anything important.\n\nTranscript:\n"+transcript_text
+    elif task=="action":
+        user="Extract action items from this meeting as a numbered list with owner and deadline if mentioned. If none, say so.\n\nTranscript:\n"+transcript_text
+    elif task=="report":
+        user=("Write a professional meeting report: title, participants, summary, key points, decisions, action items, "
+              "then the full transcript at the end.\n\nTranscript:\n"+transcript_text)
+    else:  # explain / ask: general info or meeting point
+        user=(f"Question: {question or 'Explain the last point discussed.'}\n\n"
+              "If the question is about the meeting, answer from the transcript and explain simply. "
+              "If it is a general question, answer it directly with full information.\n\nTranscript:\n"+transcript_text)
+    base=os.environ.get("GROQ_BASE_URL","https://api.groq.com/openai/v1").rstrip("/")
+    body=json.dumps({"model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
+        "messages":[{"role":"system","content":system},{"role":"user","content":user}],
+        "temperature":0.4,"max_tokens":1600}).encode()
+    req=urllib.request.Request(base+"/chat/completions",data=body,
+        headers={"Content-Type":"application/json","Authorization":"Bearer "+key})
+    d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
+    out=d["choices"][0]["message"]["content"].strip()
+    return out or None
+
 @app.post("/api/agent")
 async def agent(req: Request, authorization: str = Header(default="")):
     user=auth_user(authorization); b=await req.json()
@@ -253,13 +398,24 @@ async def agent(req: Request, authorization: str = Header(default="")):
         ids={e.get("id") for e in shared}
         extra=[l for l in transcript if l.get("id") not in ids and (l.get("name"),l.get("text")) not in {(e.get("name"),e.get("text")) for e in shared}]
         transcript=list(shared)+extra
-    result=agent_local(task,transcript,question)
+    result=None; brain="builtin"
+    try:
+        result=await asyncio.to_thread(agent_llm,task,transcript,question,(b.get("hear") or "ur").split("-")[0])
+        if result: brain="llm"
+    except Exception:
+        result=None
+    if not result:
+        if task=="explain" and question and not _clean_lines(transcript):
+            result=("Abhi mera full AI brain connect nahi hai (backend key baqi hai), is liye general sawalon ke jawab abhi nahi de sakta. "
+                    "Meeting ke andar jo baat hogi, us ka summary, action items aur report main abhi bhi bana dunga.")
+        else:
+            result=agent_local(task,transcript,question)
     saved=None
     if task in ("report","summary","action"):
         name=f"CrossTalk-{task}-{time.strftime('%Y%m%d-%H%M%S')}.txt"; path=UPLOADS/f"{user['id']}-{name}"
         path.write_text(result,encoding="utf-8")
         c=db(); cur=c.execute("INSERT INTO files(user_id,name,path,size,created,kind) VALUES(?,?,?,?,?,?)",(user["id"],name,str(path),path.stat().st_size,time.time(),task)); c.commit(); saved=cur.lastrowid; c.close()
-    return {"result":result,"savedFileId":saved}
+    return {"result":result,"savedFileId":saved,"brain":brain}
 
 # ---------- history & files ----------
 @app.post("/api/history")
@@ -329,8 +485,9 @@ def add_transcript(m,name,text,kind):
 def roster(m):
     return [{"id":pid,"name":p["name"],"hear":p["hear"],"muted":p["muted"],"hand":p["hand"],"host":p["host"],"online":p.get("ws") is not None} for pid,p in m["peers"].items() if p["admitted"]]
 async def broadcast(m,msg,exclude=None):
-    for pid,p in list(m["peers"].items()):
-        if p["admitted"] and pid!=exclude: await send(p,msg)
+    # parallel fan-out: one slow peer never delays lines to everyone else
+    await asyncio.gather(*[send(p,msg) for pid,p in list(m["peers"].items())
+                           if p["admitted"] and pid!=exclude],return_exceptions=True)
 
 @app.websocket("/ws/{code}")
 async def ws(websocket: WebSocket, code: str):
@@ -390,7 +547,9 @@ async def ws(websocket: WebSocket, code: str):
                 if t=="chat": entry=add_transcript(m,me["name"],msg.get("text"),"chat")
                 if t=="line" and (msg.get("final") or (not msg.get("interim") and not msg.get("chunk"))):
                     entry=add_transcript(m,me["name"],msg.get("full") or msg.get("text"),"speech")
-                if entry: out["entry"]=entry
+                if entry:
+                    out["entry"]=entry
+                    await websocket.send_json({"type":"transcript_entry","entry":entry})
                 if t=="signal" and msg.get("to") in m["peers"]:
                     await send(m["peers"][msg["to"]],out)
                 else:

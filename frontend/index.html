@@ -26,13 +26,17 @@ label{font-size:13px;font-weight:700;color:#48607f;display:block;margin:14px 0 6
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#10233f;color:#fff;padding:12px 18px;border-radius:24px;z-index:99}
 .row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.listrow{display:flex;justify-content:space-between;gap:10px;padding:14px 0;border-bottom:1px solid #e5edf9;flex-wrap:wrap}
 @media(max-width:760px){.login{grid-template-columns:1fr}.art{padding:24px}.art h1{font-size:32px}.grid,.layout{grid-template-columns:1fr}.stage[data-n="2"]{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.controls button{padding:9px 8px;font-size:12px}.wrap{padding:14px}}
+button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:focus,textarea:focus{outline:2px solid #1266e3;border-color:#1266e3}
+.tile.speaking{outline:3px solid #18b26b;outline-offset:-3px}.tline{padding:9px 0;border-bottom:1px solid #e5edf9}.tline small{color:#64748b}
+.controls button{border-radius:10px}.card{border:1px solid #e3edfb}
+@media(max-width:760px){.controls{gap:5px}.caption{font-size:19px}}
 </style></head><body>
 <section id="loginView" class="login">
  <div class="art"><div class="bubbles">💬 🌐 🔊</div><h1>Speak your language.<br>Hear yours.</h1><p>Every word, understood.</p></div>
  <div class="loginbox"><div class="card"><div class="logo">⇄</div><h2 style="text-align:center">Welcome to CrossTalk</h2>
  <div id="nameRow" class="hidden"><label>Your name</label><input id="name" autocomplete="name" placeholder="e.g. Noor"></div>
- <label>Email</label><input id="email" value="demo@crosstalk.app" autocomplete="email">
- <label>Password</label><input id="password" type="password" value="demo1234" autocomplete="current-password">
+ <label>Email</label><input id="email" autocomplete="email" placeholder="you@example.com">
+ <label>Password</label><input id="password" type="password" autocomplete="current-password" placeholder="Your password">
  <p class="err" id="loginErr"></p><button class="blue" id="primaryAuthBtn" style="width:100%" onclick="primaryAuth()">Log in</button>
  <button class="ghost" id="toggleAuthBtn" style="width:100%;margin-top:10px" onclick="toggleAuthMode()">New here? Create account</button></div></div>
 </section>
@@ -68,7 +72,7 @@ label{font-size:13px;font-weight:700;color:#48607f;display:block;margin:14px 0 6
   <button class="ghost" onclick="agentTask('summary')">Summarize</button>
   <button class="ghost" onclick="agentTask('action')">Action items</button>
   <button class="ghost" onclick="agentTask('report')">Make report</button>
-  <label>Ask the agent</label><textarea id="agentQ" rows="3" placeholder="Ask in any language..."></textarea>
+  <label>Ask the agent</label><textarea id="agentQ" rows="3" placeholder="Ask anything — meeting or general question..."></textarea>
   <button class="blue" onclick="agentTask('explain')">Explain / Ask</button>
   <div class="agentout" id="agentOut">I can summarize, make action items and reports, and explain points.</div></aside>
  </div></div>
@@ -83,7 +87,7 @@ label{font-size:13px;font-weight:700;color:#48607f;display:block;margin:14px 0 6
   <button onclick="openPanel('participants')">👥 Participants</button><button onclick="openPanel('chat')">💬 Chat</button>
   <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnCap" class="on" onclick="toggleCaptions()">CC Captions</button>
   <button id="btnRecord" onclick="toggleRecord()">● Record</button><button id="btnShare" onclick="toggleShare()">🖥 Share Screen</button><button onclick="invite()">🔗 Invite</button><button onclick="minimizeMeeting()">▭ Minimize</button>
-  <button onclick="openPanel('agent')">✨ AI Agent</button><button class="red" onclick="leave()">Leave</button>
+  <button onclick="openPanel('transcript')">📝 Transcript</button><button onclick="openPanel('agent')">✨ AI Agent</button><button class="red" onclick="leave()">Leave</button>
  </div>
 </section>
 <div id="drawer" class="drawer hidden"></div><div id="modal" class="modal hidden"></div>
@@ -94,7 +98,7 @@ let token=localStorage.getItem("ct_token")||"", user=JSON.parse(localStorage.get
 let ws=null,code="",isHost=false,clientId=Math.random().toString(36).slice(2,10),roster=[],localStream=null,pcs={},remoteStreams={};
 let muted=false,camOn=false,hand=false,captionsOn=true,transcript=[],chatLog=[],started=0,recorder=null,recorded=false,recognition=null,lastCaptionSeq=0,shownCaptionSeq=0;
 let admittedFlag=false,inRoom=false,leaving=false,recogWanted=false,recogRetry=0,recogTimer=null,screenStream=null,sharing=false,cameraTrack=null,wsQueue=[],audioCtx=null,micWarned=false;
-const translateCache=new Map(),translateInflight=new Map();let ttsQueue=Promise.resolve();
+const translateCache=new Map(),translateInflight=new Map();
 async function translateCached(text,target){let key=target+'|'+text;if(translateCache.has(key))return translateCache.get(key);
  if(translateInflight.has(key))return translateInflight.get(key);
  let p=api('/api/translate',{method:'POST',body:{text,target}}).then(d=>{translateCache.set(key,d);if(translateCache.size>300)translateCache.delete(translateCache.keys().next().value);return d}).finally(()=>translateInflight.delete(key));
@@ -110,8 +114,8 @@ function toggleAuthMode(){authMode=authMode==="login"?"signup":"login";$("loginE
  $("nameRow").classList.toggle("hidden",authMode!=="signup");
  $("primaryAuthBtn").textContent=authMode==="signup"?"Create account":"Log in";
  $("toggleAuthBtn").textContent=authMode==="signup"?"Already have an account? Log in":"New here? Create account";
- if(authMode==="signup"){$("email").value="";$("password").value="";$("name").focus()}
- else{$("email").value="demo@crosstalk.app";$("password").value="demo1234"}}
+ $("email").value="";$("password").value="";
+ if(authMode==="signup")$("name").focus();else $("email").focus()}
 function primaryAuth(){return authMode==="signup"?signup():login()}
 async function login(){if(!$("email").value.trim()||!$("password").value){$("loginErr").textContent="Please enter your email and password.";return}
  try{let d=await api("/api/auth/login",{method:"POST",body:{email:$("email").value.trim(),password:$("password").value}});enter(d)}catch(e){$("loginErr").textContent=e.message}}
@@ -140,20 +144,21 @@ async function joinMeeting(){unlockVoice();let c=parseCode($("joinCode").value);
  startRoom(c.toUpperCase(),false)}catch(e){toast(e.message)}}
 function showModal(h){$("modal").innerHTML=`<div class="card">${h}</div>`;$("modal").classList.remove("hidden")}
 function closeModal(){$("modal").classList.add("hidden")}
-async function getMedia(){try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:localStorage.getItem("ct_cam")==="1"?{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}:false});
+async function getMedia(){try{try{localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true,sampleRate:48000,channelCount:1},video:localStorage.getItem("ct_cam")==="1"?{width:{ideal:1920,min:640},height:{ideal:1080,min:360},frameRate:{ideal:30,max:30},facingMode:"user"}:false})}
+ catch(e1){localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:localStorage.getItem("ct_cam")==="1"?{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}:false})}
  camOn=localStream.getVideoTracks().some(t=>t.enabled);muted=localStorage.getItem("ct_mic")==="0";
  localStream.getAudioTracks().forEach(t=>t.enabled=!muted);}catch(e){localStream=null;muted=true;toast("Microphone is off. You can still listen and chat.")}updateButtons()}
 async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];started=Date.now();recorded=false;admittedFlag=false;inRoom=true;leaving=false;captionsOn=true;
  try{history.pushState({crosstalkRoom:true},"")}catch(e){}
  $("appView").classList.add("hidden");$("roomView").classList.remove("hidden");$("roomHear").value=$("hear").value;
- await getMedia();renderTiles();connectWS(host?"create":"join");
+ await getMedia();renderTiles();if(localStream)monitorSpeaking(localStream,clientId);connectWS(host?"create":"join");
  if(!host)showModal(`<h3>Waiting room</h3><p>Waiting for the host to let you in...</p><button class="ghost" onclick="leave()">Cancel</button>`);
  else setTimeout(invite,600);
  updateButtons();setListenState();}
 function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(code)}`);
  ws.onopen=()=>{ws.send(JSON.stringify({type:kind,clientId,name:localStorage.getItem("ct_name")||user.name,hear:$("roomHear").value,muted}));
   let q=wsQueue;wsQueue=[];q.forEach(o=>{try{ws.send(JSON.stringify(o))}catch(e){}})};
- ws.onmessage=async e=>{let m=JSON.parse(e.data);
+ ws.onmessage=e=>{ // never await here: lines/chat/signals are handled in parallellet m=JSON.parse(e.data);
   if(m.type==="not_found"){showModal(`<h3>Meeting not found</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
   if(m.type==="waiting"){/* modal already */}
   if(m.type==="join_request"&&isHost){showModal(`<h3>${m.name} wants to join</h3><p>Hears in: ${m.hear}</p><div class="row"><button class="blue" onclick="admit('${m.id}')">Accept</button><button class="ghost" onclick="decline('${m.id}')">Decline</button></div>`)}
@@ -163,7 +168,8 @@ function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=ne
    if(!muted)startRecognition();setListenState()}
   if(m.type==="declined"){showModal(`<h3>Request declined</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
   if(m.type==="roster"){roster=m.roster||[];renderTiles();syncPeers()}
-  if(m.type==="chat"){chatLog.push(m);if(m.entry)addTranscriptEntry(m.entry);else transcript.push({name:m.name,text:m.text});showChatLine(m)}
+  if(m.type==="transcript_entry"){addTranscriptEntry(m.entry)}
+  if(m.type==="chat"){chatLog.push(m);if(m.entry)addTranscriptEntry(m.entry);showChatLine(m)}
   if(m.type==="line"){if(m.entry)addTranscriptEntry(m.entry);receiveLine(m)}
   if(m.type==="signal"){handleSignal(m)}
   if(m.type==="force_mute"){muted=true;localStream?.getAudioTracks().forEach(t=>t.enabled=false);updateButtons();toast("The host muted you.")}
@@ -177,7 +183,15 @@ function admit(id){ws.send(JSON.stringify({type:"admit",id}));closeModal();toast
 function decline(id){ws.send(JSON.stringify({type:"decline",id}));closeModal()}
 function sendWS(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));
  else if(inRoom&&!leaving&&["line","chat","hand","mute_state","hear"].includes(o.type))wsQueue.push(o)}
-function addTranscriptEntry(e){if(!e||!e.text)return;if(e.id&&transcript.some(t=>t.id===e.id))return;transcript.push({id:e.id,name:e.name,text:e.text,kind:e.kind})}
+function addTranscriptEntry(e){if(!e||!e.text)return;if(e.id&&transcript.some(t=>t.id===e.id))return;
+ let tmp=transcript.findIndex(t=>t.temp&&t.name===e.name&&t.text===e.text);
+ if(tmp>=0)transcript[tmp]={id:e.id,name:e.name,text:e.text,kind:e.kind};
+ else transcript.push({id:e.id,name:e.name,text:e.text,kind:e.kind});
+ renderTranscript()}
+function addOwnTranscript(text,kind){transcript.push({name:user.name,text,kind,temp:true});renderTranscript()}
+function renderTranscript(){let box=$("transcriptBox");if(!box)return;
+ box.innerHTML=transcript.length?transcript.map(t=>`<div class="tline"><b>${t.name}</b> <small>${t.kind==="chat"?"chat":"speech"}</small><br>${t.text}</div>`).join(""):'<p class="muted">Transcript will appear here live as people speak.</p>';
+ box.scrollTop=box.scrollHeight}
 function renderTiles(){let people=roster.length?roster:[{id:clientId,name:user.name,host:isHost,muted}];
  if(!people.some(p=>p.id===clientId))people=[{id:clientId,name:user.name,host:isHost,muted},...people];
  $("stage").dataset.n=Math.min(9,people.length);
@@ -185,11 +199,20 @@ function renderTiles(){let people=roster.length?roster:[{id:clientId,name:user.n
  <span class="tname">${p.name}${p.id===clientId?" (You)":""}${p.host?" • Host":""} ${p.muted?"🔇":""} ${p.hand?"✋":""}</span></div>`).join("");
  if($("localVideo")){let lv=$("localVideo");lv.srcObject=sharing&&screenStream?screenStream:localStream;lv.classList.toggle("sharing",sharing)}
  for(let id in remoteStreams){let v=$("v-"+id);if(v)v.srcObject=remoteStreams[id]}}
+let speakMonitors={};
+function monitorSpeaking(stream,id){if(!stream||speakMonitors[id])return;try{
+ let ctx=audioCtx||(audioCtx=new (window.AudioContext||window.webkitAudioContext)());
+ let src=ctx.createMediaStreamSource(stream),an=ctx.createAnalyser();an.fftSize=512;src.connect(an);
+ let data=new Uint8Array(an.frequencyBinCount);speakMonitors[id]=true;
+ (function tick(){if(!inRoom){delete speakMonitors[id];return}an.getByteTimeDomainData(data);
+  let sum=0;for(let i=0;i<data.length;i++){let v=(data[i]-128)/128;sum+=v*v}
+  let tile=$("tile-"+id);if(tile)tile.classList.toggle("speaking",Math.sqrt(sum/data.length)>0.035);
+  setTimeout(()=>requestAnimationFrame(tick),120)})()}catch(e){}}
 function syncPeers(){for(const p of roster){if(p.id!==clientId&&!pcs[p.id])makePeer(p.id,clientId<p.id)}}
 function makePeer(id,offerer){let pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
  localStream?.getTracks().forEach(t=>pc.addTrack(t,localStream));
  pc.onicecandidate=e=>{if(e.candidate)sendWS({type:"signal",to:id,data:{ice:e.candidate}})};
- pc.ontrack=e=>{remoteStreams[id]=e.streams[0];renderTiles()};
+ pc.ontrack=e=>{remoteStreams[id]=e.streams[0];renderTiles();monitorSpeaking(e.streams[0],id)};
  if(offerer)pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}}));}
 async function handleSignal(m){let id=m.from;if(!pcs[id])makePeer(id,false);let pc=pcs[id];
  if(m.data.sdp){await pc.setRemoteDescription(m.data.sdp);if(m.data.sdp.type==="offer"){let a=await pc.createAnswer();await pc.setLocalDescription(a);sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}}
@@ -200,7 +223,7 @@ function toggleMute(){unlockVoice();if(!localStream){toast("Microphone is off.")
  if(muted)stopRecognition();else if(admittedFlag)startRecognition();setListenState()}
 async function toggleVideo(){if(!localStream){await getMedia();if(!localStream)return}
  let vt=localStream.getVideoTracks()[0];
- if(!vt){try{let s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}});vt=s.getVideoTracks()[0];cameraTrack=vt;localStream.addTrack(vt);
+ if(!vt){try{let s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920,min:640},height:{ideal:1080,min:360},frameRate:{ideal:30,max:30},facingMode:"user"}}).catch(()=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}}));vt=s.getVideoTracks()[0];cameraTrack=vt;localStream.addTrack(vt);
    for(let id in pcs)pcs[id].addTrack(vt,localStream);}catch(e){toast("Camera is off.");return}}
  camOn=!camOn;vt.enabled=camOn;updateButtons();renderTiles()}
 function toggleHand(){hand=!hand;sendWS({type:"hand",hand});updateButtons()}
@@ -217,23 +240,24 @@ function openPanel(kind){let d=$("drawer");d.classList.remove("hidden");
   ${isHost&&p.id!==clientId?`<span><button class="ghost" onclick="sendWS({type:'host_mute',id:'${p.id}'})">Mute</button> <button class="ghost" onclick="sendWS({type:'host_remove',id:'${p.id}'})">Remove</button></span>`:""}</div>`).join("");
  if(kind==="chat")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Chat</h3><div id="chatBox"></div>
   <div class="row"><input id="chatInput" placeholder="Type a message"><button class="blue" style="flex:0" onclick="sendChat()">Send</button></div>`;
+ if(kind==="transcript"){d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Live Transcript</h3><div id="transcriptBox"></div>`;renderTranscript()}
  if(kind==="agent")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>AI Agent <span class="dot"></span> Ready</h3>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('summary','drawerOut')">Summarize</button>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('action','drawerOut')">Action items</button>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('report','drawerOut')">Make report</button>
-  <textarea id="drawerQ" rows="3" placeholder="Ask in any language..."></textarea>
+  <textarea id="drawerQ" rows="3" placeholder="Ask anything — meeting or general question..."></textarea>
   <button class="blue" style="width:100%;margin:6px 0" onclick="agentTask('explain','drawerOut')">Explain / Ask</button>
   <div class="agentout" id="drawerOut"></div>`;
  chatLog.forEach(showChatLine);}
 function closeDrawer(){$("drawer").classList.add("hidden")}
 function sendChat(){let t=$("chatInput").value.trim();if(!t)return;$("chatInput").value="";
- let m={type:"chat",text:t,name:user.name,from:clientId};chatLog.push(m);transcript.push({name:user.name,text:t});showChatLine(m);sendWS(m)}
+ let m={type:"chat",text:t,name:user.name,from:clientId};chatLog.push(m);addOwnTranscript(t,"chat");showChatLine(m);sendWS(m)}
 async function showChatLine(m){let box=$("chatBox");if(!box)return;let div=document.createElement("div");div.className="listrow";
  let text=m.text;if(m.from!==clientId){try{let d=await translateCached(m.text,$("roomHear").value);text=d.translated}catch(e){}}
  div.innerHTML=`<span><b>${m.name}:</b> ${text}${text!==m.text?`<br><small class="muted">Original: ${m.text}</small>`:""}</span>`;box.appendChild(div)}
 function chunkCut(t){ // safe early cut: clause punctuation, or a long run of words/chars
  let m=t.match(/^.{4,}?[。！？]/)||t.match(/^.{6,}?[.!?;؛،,](\s|$)/);if(m)return m[0].length;
- let words=t.split(/\s+/);if(words.length>=12)return words.slice(0,10).join(" ").length+1;
+ let words=t.split(/\s+/);if(words.length>=6)return words.slice(0,6).join(" ").length+1;
  if(!/\s/.test(t)&&t.length>=42)return 30;return 0}
 function setListenState(msg){let el=$("listenState");if(!el)return;
  if(msg){el.textContent=msg;el.classList.toggle("off",/off|blocked|not supported/i.test(msg));return}
@@ -255,7 +279,7 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
    if(captionsOn)$("caption").textContent="You: "+t; // own-speech caption preview: proof the mic hears you
    if(e.results[i].isFinal){
      let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();
-     transcript.push({name:user.name,text:t,kind:"speech"});
+     addOwnTranscript(t,"speech");
      sendWS({type:"line",text:rest||t,full:t,final:true,uid});
      uid++;sentPrefix="";lastPreview="";lastPreviewAt=0;
    }else{
@@ -264,7 +288,7 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
      if(cut>0&&cut<rest.length){let chunk=rest.slice(0,cut).trim();
        if(chunk){sendWS({type:"line",text:chunk,chunk:true,uid});sentPrefix=t.slice(0,sentPrefix.length+cut);lastPreview="";continue}}
      let now=Date.now();
-     if(rest!==lastPreview&&rest.length>=2&&now-lastPreviewAt>=400){
+     if(rest!==lastPreview&&rest.length>=2&&now-lastPreviewAt>=300){
        lastPreview=rest;lastPreviewAt=now;sendWS({type:"line",text:rest,interim:true,uid})}
    }}};
  recognition.onerror=e=>{
@@ -277,29 +301,51 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
    recogRetry=Math.min(recogRetry+1,6);
    clearTimeout(recogTimer);recogTimer=setTimeout(()=>{try{recognition.start()}catch(e){}},Math.min(400*recogRetry,3000))}};
  try{recognition.start()}catch(e){}}
-async function receiveLine(m){if(!m.text)return;let seq=++lastCaptionSeq;let target=$("roomHear").value;
- try{let d=await translateCached(m.text,target);
-  if(seq<shownCaptionSeq)return;shownCaptionSeq=seq; // drop stale interim translations
-  if(captionsOn)$("caption").textContent=m.name+": "+d.translated; // caption first
-  if(!m.interim)speakBackend(d.translated,target); // voice only for chunk/final, queued in order
- }catch(e){if(seq>=shownCaptionSeq&&captionsOn)$("caption").textContent=m.name+": "+m.text}}
-function speakBackend(text,lang){ // split long text so first voice starts sooner; queue prevents overlap
- let parts=text.match(/[^.!?。！？]+[.!?。！？]?/g)||[text];
- for(let part of parts){part=part.trim();if(!part)continue;
-  while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<60)cut=180;queueSpeak(part.slice(0,cut),lang);part=part.slice(cut).trim()}
-  if(part)queueSpeak(part,lang)}}
-function queueSpeak(text,lang){ttsQueue=ttsQueue.then(()=>playSpeak(text,lang)).catch(()=>{});return ttsQueue}
-async function playSpeak(text,lang){document.querySelectorAll("video").forEach(v=>{if(v.id!=="localVideo")v.volume=.15});
+// ---------- parallel translation pipeline (caption-first, voice-fresh) ----------
+// Original WebRTC audio is NEVER ducked or blocked: the other person keeps
+// being heard while translation happens beside it. Every line is translated
+// in parallel; captions show immediately; translated voice keeps only the
+// freshest line — stale voice is dropped instead of delaying everything.
+let voiceJob=0,voiceBusy=false,voicePending=null,voiceAudio=null,voiceFinish=null,voiceStartedAt=0,lastVoiceSeq=0;
+function receiveLine(m){if(!m.text)return;let seq=++lastCaptionSeq;let target=$("roomHear").value;
+ if(captionsOn)$("caption").textContent=m.name+": "+m.text; // immediate: never wait for translation
+ translateCached(m.text,target).then(d=>{ // parallel: next lines do not wait for this one
+  if(seq>=shownCaptionSeq){shownCaptionSeq=seq;if(captionsOn)$("caption").textContent=m.name+": "+d.translated}
+  if(!m.interim)speakFresh(d.spoken||d.translated,target,seq); // voice: natural script; caption above: Roman Urdu mix
+ }).catch(()=>{if(!m.interim)speakFresh(m.text,target,seq)})}
+function speakFresh(text,lang,seq){if(seq<lastVoiceSeq)return; // stale translation finished late: skip its voice
+ lastVoiceSeq=seq;
+ let job={id:++voiceJob,text,lang,seq,at:Date.now()};
+ if(!voiceBusy){playVoiceJob(job);return}
+ voicePending=job; // only the freshest waiting line is kept; older pending voice is dropped
+ if(Date.now()-voiceStartedAt>4500)stopCurrentVoice()} // lag bound: cut long stale voice for the new line
+function stopCurrentVoice(){try{voiceAudio&&voiceAudio.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}
+ if(voiceFinish)voiceFinish()}
+function playVoiceJob(job){if(!inRoom||leaving)return;voiceBusy=true;voiceStartedAt=Date.now();
+ let parts=(job.text.match(/[^.!?。！？]+[.!?。！？]?/g)||[job.text]).map(p=>p.trim()).filter(Boolean);
+ let pieces=[];for(let part of parts){while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<60)cut=180;
+   pieces.push(part.slice(0,cut));part=part.slice(cut).trim()}if(part)pieces.push(part)}
+ (async()=>{for(let piece of pieces){
+   if(voicePending&&voicePending.id>job.id)break; // newer line waiting: drop the rest of this stale voice
+   if(!inRoom||leaving)break;
+   await playSpeak(piece,job.lang,job)}})()
+ .catch(()=>{}).finally(()=>{voiceBusy=false;voiceAudio=null;voiceFinish=null;
+   let p=voicePending;voicePending=null;
+   if(p&&inRoom&&!leaving&&Date.now()-p.at<12000)playVoiceJob(p)})} // voice older than 12s is dropped, caption already shown
+async function playSpeak(text,lang,job){ // NO ducking: original audio volume is never touched
  try{await new Promise((resolve,reject)=>{ // streamed GET: playback can start before full audio downloads
    let a=new Audio("/api/tts?lang="+encodeURIComponent(lang)+"&text="+encodeURIComponent(text));let done=false;
-   let finish=ok=>{if(!done){done=true;ok?resolve():reject(new Error("tts"))}};
+   voiceAudio=a;a.preload="auto";
+   let finish=ok=>{if(!done){done=true;voiceFinish=null;ok?resolve():reject(new Error("tts"))}};
+   voiceFinish=()=>finish(true);
    a.onended=()=>finish(true);a.onerror=()=>finish(a.currentTime>0.2);
-   setTimeout(()=>finish(true),Math.max(8000,text.length*220));
+   setTimeout(()=>finish(true),Math.min(12000,Math.max(6000,text.length*220)));
    a.play().catch(()=>finish(false))});
- }catch(e){await new Promise(resolve=>{try{let u=new SpeechSynthesisUtterance(text);
+ }catch(e){if(voicePending&&voicePending.id>job.id)return; // stale: do not fall back, newer line is coming
+  await new Promise(resolve=>{try{let u=new SpeechSynthesisUtterance(text);
    u.lang={ur:"ur-PK",ja:"ja-JP",es:"es-ES",ar:"ar-SA",en:"en-US"}[lang]||lang;
-   u.onend=resolve;u.onerror=resolve;speechSynthesis.speak(u);setTimeout(resolve,Math.max(8000,text.length*220))}catch(_){resolve()}})}
- document.querySelectorAll("video").forEach(v=>v.volume=1)}
+   voiceFinish=resolve;u.onend=resolve;u.onerror=resolve;speechSynthesis.speak(u);
+   setTimeout(resolve,Math.min(12000,Math.max(6000,text.length*220)))}catch(_){resolve()}})}}
 async function replaceVideoTrack(track){for(let id in pcs){let pc=pcs[id];let sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");
   if(sender&&track){try{await sender.replaceTrack(track)}catch(e){}}
   else if(track&&localStream){try{pc.addTrack(track,localStream);
@@ -347,7 +393,7 @@ async function leave(silent){leaving=true;inRoom=false;admittedFlag=false;stopRe
  $("roomView").classList.add("hidden");closeDrawer();closeModal();showApp()}
 async function agentTask(task,outId="agentOut"){let q=(outId==="drawerOut"?$("drawerQ")?.value:$("agentQ")?.value)||"";
  $(outId).textContent="Working...";
- try{let d=await api("/api/agent",{method:"POST",body:{task,transcript,question:q,code}});
+ try{let d=await api("/api/agent",{method:"POST",body:{task,transcript,question:q,code,hear:$("roomHear")?.value||$("hear").value}});
   $(outId).textContent=d.result+(d.savedFileId?"\n\nSaved to Files ✓":"");loadFiles();
  }catch(e){$(outId).textContent=e.message}}
 async function loadRecent(){try{let rows=await api("/api/history");
