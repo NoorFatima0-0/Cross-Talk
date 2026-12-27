@@ -355,8 +355,8 @@ def agent_local(task,transcript,question=""):
 
 # ---------- LLM brain (Groq, backend key only; rule-based fallback) ----------
 def agent_llm(task,transcript,question="",hear="ur"):
-    key=os.environ.get("GROQ_API_KEY","").strip()
-    if not key: return None
+    key=os.environ.get("GROQ_API_KEY","").strip().strip('"').strip("'")
+    if not key: _agent_diag["last_error"]="auth"; return None
     lines=_clean_lines(transcript)
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
     style=("Reply in Roman Urdu mixed with common English words, natural spoken style, not pure formal Urdu."
@@ -377,14 +377,33 @@ def agent_llm(task,transcript,question="",hear="ur"):
               "If the question is about the meeting, answer from the transcript and explain simply. "
               "If it is a general question, answer it directly with full information.\n\nTranscript:\n"+transcript_text)
     base=os.environ.get("GROQ_BASE_URL","https://api.groq.com/openai/v1").rstrip("/")
-    body=json.dumps({"model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
-        "messages":[{"role":"system","content":system},{"role":"user","content":user}],
-        "temperature":0.4,"max_tokens":1600}).encode()
-    req=urllib.request.Request(base+"/chat/completions",data=body,
-        headers={"Content-Type":"application/json","Authorization":"Bearer "+key})
-    d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
-    out=d["choices"][0]["message"]["content"].strip()
-    return out or None
+    models=[os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),"openai/gpt-oss-20b"]
+    for i,model in enumerate(models):
+        body=json.dumps({"model":model,
+            "messages":[{"role":"system","content":system},{"role":"user","content":user}],
+            "temperature":0.4,"max_tokens":1600}).encode()
+        req=urllib.request.Request(base+"/chat/completions",data=body,
+            headers={"Content-Type":"application/json","Authorization":"Bearer "+key})
+        try:
+            d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
+        except urllib.error.HTTPError as e:
+            cat="auth" if e.code in (401,403) else "rate" if e.code==429 else "model" if e.code in (400,404) else "network"
+            _agent_diag["last_error"]=cat; print(f"[agent] groq http {e.code} category={cat} model={model}",flush=True)
+            if cat=="model" and i==0: continue
+            raise
+        except Exception as e:
+            _agent_diag["last_error"]="network"; print(f"[agent] groq network error {type(e).__name__}",flush=True); raise
+        _agent_diag["last_error"]="none"; _agent_diag["model"]=model
+        out=d["choices"][0]["message"]["content"].strip()
+        return out or None
+    return None
+
+_agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b")}
+@app.get("/api/agent/status")
+def agent_status():
+    key=os.environ.get("GROQ_API_KEY","").strip().strip('"').strip("'")
+    return {"key_present":bool(key),"key_looks_valid":key.startswith("gsk_") and len(key)>20,
+            "model":_agent_diag["model"],"last_error":_agent_diag["last_error"]}
 
 @app.post("/api/agent")
 async def agent(req: Request, authorization: str = Header(default="")):
