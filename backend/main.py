@@ -356,6 +356,7 @@ def agent_local(task,transcript,question=""):
 # ---------- LLM brain (Groq, then Gemini on auth failure; rule-based fallback) ----------
 _agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
              "provider":"none","groq_last_error":"none","gemini_last_error":"none",
+             "groq_http_code":None,"gemini_http_code":None,
              "gemini_model":os.environ.get("GEMINI_MODEL","gemini-3.8-flash")}
 def _env_key(name):
     return os.environ.get(name,"").strip().strip('"').strip("'")
@@ -395,23 +396,29 @@ def _groq_llm(system,user):
             d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
         except urllib.error.HTTPError as e:
             cat="auth" if e.code in (401,403) else "rate" if e.code==429 else "model" if e.code in (400,404) else "network"
-            _agent_diag["groq_last_error"]=cat; print(f"[agent] groq http {e.code} category={cat} model={model}",flush=True)
+            _agent_diag["groq_last_error"]=cat; _agent_diag["groq_http_code"]=e.code
+            print(f"[agent] groq http {e.code} category={cat} model={model}",flush=True)
             if cat=="model" and i==0: continue
             raise
         except Exception as e:
-            _agent_diag["groq_last_error"]="network"; print(f"[agent] groq network error {type(e).__name__}",flush=True); raise
-        _agent_diag["groq_last_error"]="none"; _agent_diag["model"]=model; _agent_diag["provider"]="groq"
+            _agent_diag["groq_last_error"]="network"; _agent_diag["groq_http_code"]=None
+            print(f"[agent] groq network error {type(e).__name__}",flush=True); raise
+        _agent_diag["groq_last_error"]="none"; _agent_diag["groq_http_code"]=200
+        _agent_diag["model"]=model; _agent_diag["provider"]="groq"
         out=d["choices"][0]["message"]["content"].strip()
         return out or None
     return None
 def _gemini_llm(system,user):
     key=_env_key("GEMINI_API_KEY")
-    if not key: _agent_diag["gemini_last_error"]="auth"; return None
-    models=[os.environ.get("GEMINI_MODEL","gemini-3.8-flash"),"gemini-3.5-flash-lite"]
+    if not key: _agent_diag["gemini_last_error"]="auth"; _agent_diag["gemini_http_code"]=None; return None
+    chain=[os.environ.get("GEMINI_MODEL","gemini-3.8-flash"),"gemini-3.5-flash-lite","gemini-flash-latest"]
+    models=list(dict.fromkeys(m for m in chain if m))
     for i,model in enumerate(models):
+        last=(i==len(models)-1)
+        # No temperature: gemini-3.8-flash rejects it.
         body=json.dumps({"systemInstruction":{"parts":[{"text":system}]},
             "contents":[{"role":"user","parts":[{"text":user}]}],
-            "generationConfig":{"temperature":0.4,"maxOutputTokens":1600}}).encode()
+            "generationConfig":{"maxOutputTokens":1600}}).encode()
         req=urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
@@ -424,19 +431,28 @@ def _gemini_llm(system,user):
             if e.code in (401,403) or "API_KEY_INVALID" in detail or "API key not valid" in detail: cat="auth"
             elif e.code==429: cat="rate"
             elif e.code in (400,404): cat="model"
-            else: cat="network"
-            _agent_diag["gemini_last_error"]=cat; print(f"[agent] gemini http {e.code} category={cat} model={model}",flush=True)
-            if cat in ("model","rate") and i==0 and model!=models[1]: continue
+            else: cat="network"  # includes transient 5xx
+            _agent_diag["gemini_last_error"]=cat; _agent_diag["gemini_http_code"]=e.code
+            _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+            print(f"[agent] gemini http {e.code} category={cat} model={model}",flush=True)
+            # Transient/model/rate: retry once on the next model in the chain.
+            if cat in ("model","rate","network") and not last: continue
             raise
         except Exception as e:
-            _agent_diag["gemini_last_error"]="network"; print(f"[agent] gemini network error {type(e).__name__}",flush=True); raise
+            _agent_diag["gemini_last_error"]="network"; _agent_diag["gemini_http_code"]=None
+            _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+            print(f"[agent] gemini network error {type(e).__name__} model={model}",flush=True)
+            if not last: continue
+            raise
         parts=(((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
         out="".join(part.get("text","") for part in parts).strip()
         if out:
-            _agent_diag["gemini_last_error"]="none"; _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+            _agent_diag["gemini_last_error"]="none"; _agent_diag["gemini_http_code"]=200
+            _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
             return out
-        _agent_diag["gemini_last_error"]="model"
-        if i==0: continue
+        _agent_diag["gemini_last_error"]="model"; _agent_diag["gemini_http_code"]=200
+        _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+        if not last: continue
     return None
 def agent_llm(task,transcript,question="",hear="ur"):
     system,user=_agent_prompts(task,transcript,question,hear)
@@ -466,7 +482,9 @@ def agent_status():
             "model":_agent_diag["model"],"gemini_model":_agent_diag["gemini_model"],
             "provider":_agent_diag["provider"],"last_error":_agent_diag["last_error"],
             "groq_last_error":_agent_diag["groq_last_error"],
-            "gemini_last_error":_agent_diag["gemini_last_error"]}
+            "gemini_last_error":_agent_diag["gemini_last_error"],
+            "groq_http_code":_agent_diag["groq_http_code"],
+            "gemini_http_code":_agent_diag["gemini_http_code"]}
 
 @app.post("/api/agent")
 async def agent(req: Request, authorization: str = Header(default="")):
