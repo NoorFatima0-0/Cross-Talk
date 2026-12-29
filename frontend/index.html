@@ -391,7 +391,8 @@ async function leave(silent){leaving=true;inRoom=false;admittedFlag=false;stopRe
  try{recognition?.stop()}catch(e){} localStream?.getTracks().forEach(t=>t.stop());
  for(let id in pcs)pcs[id].close();pcs={};remoteStreams={};roster=[];try{ws?.close()}catch(e){}
  $("roomView").classList.add("hidden");closeDrawer();closeModal();showApp()}
-async function agentTask(task,outId="agentOut"){let q=(outId==="drawerOut"?$("drawerQ")?.value:$("agentQ")?.value)||"";
+async function agentTask(task,outId="agentOut"){let box=outId==="drawerOut"?$("drawerQ"):$("agentQ");let q=box?.value||"";
+ if(box&&q.trim()){box.value="";box.focus()} // clear immediately so next message can be typed while agent works
  $(outId).textContent="Working...";
  try{let d=await api("/api/agent",{method:"POST",body:{task,transcript,question:q,code,hear:$("roomHear")?.value||$("hear").value}});
   $(outId).textContent=d.result+(d.savedFileId?"\n\nSaved to Files ✓":"");loadFiles();

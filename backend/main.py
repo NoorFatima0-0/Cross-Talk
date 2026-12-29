@@ -79,7 +79,7 @@ def detect_local(text):
 # letter mapping after; Google romanization is used when the provider returns it.
 _UR_SPOKEN=[("براہ کرم","پلیز"),("براہِ کرم","پلیز"),("آغاز","شروع"),("اختتام","ختم"),
 ("ارسال کریں","بھیج دیں"),("ارسال کر دیں","بھیج دیں"),("موصول ہوا","مل گیا"),("موصول ہوئی","مل گئی"),
-("فراہم کریں","دے دیں"),("ملاقات","meeting"),("میٹنگ","meeting"),("رپورٹ","report"),("بجٹ","budget"),
+("فراہم کریں","دے دیں"),("ملاقات","meeting"),("اجلاس","meeting"),("پیشکش","presentation"),("میٹنگ","meeting"),("رپورٹ","report"),("بجٹ","budget"),
 ("ای میل","email"),("ایمیل","email"),("فائل","file"),("لنک","link"),("اسکرین شیئر","screen share"),
 ("اسکرین","screen"),("کیمرہ","camera"),("چیٹ","chat"),("سمری","summary"),("خلاصہ","summary"),
 ("پروجیکٹ","project"),("پریزنٹیشن","presentation"),("ڈیڈ لائن","deadline"),("ٹیم","team"),
@@ -164,10 +164,14 @@ def style_translation(out,target,roman_hint=""):
         spoken=spoken.replace("kaam","کام")
         if roman_hint and re.search(r"[A-Za-z]",roman_hint):
             cap=roman_hint
-            for a,b in [("barah-e-karam","please"),("barah e karam","please"),("aaghaz","shuru"),
-                        ("ikhtitam","khatam"),("mulaqat","meeting"),("khulasa","summary"),
-                        ("paigham","message"),("dastaveez","document"),("taakheer","dair")]:
-                cap=re.sub(re.escape(a),b,cap,flags=re.I)
+            for a,b in [("barah-e-karam","please"),("barah e karam","please"),("barah karm","please"),
+                        ("barah-e-karm","please"),("aaghaz","shuru"),("ikhtitam","khatam"),
+                        ("mulaqat","meeting"),("ajalas","meeting"),("ijlas","meeting"),("ajlas","meeting"),
+                        ("khulasa","summary"),("paigham","message"),("dastaveez","document"),
+                        ("taakheer","dair"),("helo","hello"),("majhe","mujhe"),("apani","apni"),
+                        ("tyar","tayyar"),("karin","karein"),("bhegen","bhej dein"),("bhejein","bhej dein"),
+                        ("parizntation","presentation"),("peshkash","presentation"),("peshakash","presentation")]:
+                cap=re.sub(r"\b"+re.escape(a)+r"\b",b,cap,flags=re.I)
             # ensure English tech terms from spoken replacements appear in caption
             for a,b in _UR_SPOKEN:
                 if b.isascii() and a in out: cap=re.sub(r"\b"+re.escape(roman_urdu(a))+r"\b",b,cap,flags=re.I)
@@ -307,7 +311,7 @@ def _action_items(lines):
             items.append({"owner":owner or "Not mentioned","task":t,"saidBy":l["name"],"when":when})
     return items
 def agent_local(task,transcript,question=""):
-    lines=_clean_lines(transcript)
+    lines=_clean_lines(transcript)[-80:]
     texts=[f"{l['name']}: {l['text']}" for l in lines]
     if not lines: return "Abhi meeting mein koi baat record nahi hui. Pehle kuch bolen ya chat karen, phir main summary bana dunga."
     participants=sorted(set(l["name"] for l in lines))
@@ -357,18 +361,18 @@ def agent_local(task,transcript,question=""):
 _agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
              "provider":"none","groq_last_error":"none","gemini_last_error":"none",
              "groq_http_code":None,"gemini_http_code":None,
-             "gemini_model":os.environ.get("GEMINI_MODEL","gemini-3.8-flash")}
+             "gemini_model":os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"}
 def _env_key(name):
     return os.environ.get(name,"").strip().strip('"').strip("'")
 def _agent_prompts(task,transcript,question,hear):
-    lines=_clean_lines(transcript)
+    lines=_clean_lines(transcript)[-80:]
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
     style=("Reply in Roman Urdu mixed with common English words, natural spoken style, not pure formal Urdu."
            if hear=="ur" else f"Reply in the user's language ({LANGS.get(hear,hear)}), natural style, keep common English technical terms.")
     system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a multilingual meeting app. "
             "You can answer general knowledge questions AND questions about the live meeting using the shared transcript below. "
             "Never invent meeting facts that are not in the transcript; say clearly if something was not discussed. "
-            "Be clear, structured and useful. "+style)
+            "Be clear and useful. Answer directly and concisely (a short paragraph) unless the user asks for detail, a summary or a report. "+style)
     if task=="summary":
         user="Summarize this meeting: main points, decisions, and anything important.\n\nTranscript:\n"+transcript_text
     elif task=="action":
@@ -381,7 +385,9 @@ def _agent_prompts(task,transcript,question,hear):
               "If the question is about the meeting, answer from the transcript and explain simply. "
               "If it is a general question, answer it directly with full information.\n\nTranscript:\n"+transcript_text)
     return system,user
-def _groq_llm(system,user):
+def _agent_limits(task):
+    return {"explain":(700,15),"summary":(900,20),"action":(700,20),"report":(1600,25)}.get(task,(900,20))
+def _groq_llm(system,user,task="explain"):
     key=_env_key("GROQ_API_KEY")
     if not key: _agent_diag["groq_last_error"]="auth"; return None
     base=os.environ.get("GROQ_BASE_URL","https://api.groq.com/openai/v1").rstrip("/")
@@ -389,11 +395,11 @@ def _groq_llm(system,user):
     for i,model in enumerate(models):
         body=json.dumps({"model":model,
             "messages":[{"role":"system","content":system},{"role":"user","content":user}],
-            "temperature":0.4,"max_tokens":1600}).encode()
+            "temperature":0.4,"max_tokens":_agent_limits(task)[0]}).encode()
         req=urllib.request.Request(base+"/chat/completions",data=body,
             headers={"Content-Type":"application/json","Authorization":"Bearer "+key})
         try:
-            d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
+            d=json.loads(urllib.request.urlopen(req,timeout=_agent_limits(task)[1]).read().decode())
         except urllib.error.HTTPError as e:
             cat="auth" if e.code in (401,403) else "rate" if e.code==429 else "model" if e.code in (400,404) else "network"
             _agent_diag["groq_last_error"]=cat; _agent_diag["groq_http_code"]=e.code
@@ -408,58 +414,63 @@ def _groq_llm(system,user):
         out=d["choices"][0]["message"]["content"].strip()
         return out or None
     return None
-def _gemini_llm(system,user):
+def _gemini_llm(system,user,task="explain"):
     key=_env_key("GEMINI_API_KEY")
     if not key: _agent_diag["gemini_last_error"]="auth"; _agent_diag["gemini_http_code"]=None; return None
-    chain=[os.environ.get("GEMINI_MODEL","gemini-3.8-flash"),"gemini-3.5-flash-lite","gemini-flash-latest"]
+    # Fastest first: flash-lite is proven working live; heavier models are backup only.
+    env_model=os.environ.get("GEMINI_MODEL","").strip()
+    chain=([env_model] if env_model else [])+["gemini-3.5-flash-lite","gemini-3.8-flash","gemini-flash-latest"]
     models=list(dict.fromkeys(m for m in chain if m))
+    tokens,timeout=_agent_limits(task)
     for i,model in enumerate(models):
         last=(i==len(models)-1)
-        # No temperature: gemini-3.8-flash rejects it.
-        body=json.dumps({"systemInstruction":{"parts":[{"text":system}]},
-            "contents":[{"role":"user","parts":[{"text":user}]}],
-            "generationConfig":{"maxOutputTokens":1600}}).encode()
-        req=urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
-        try:
-            d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
-        except urllib.error.HTTPError as e:
-            detail=""
-            try: detail=e.read().decode(errors="ignore")
-            except Exception: pass
-            if e.code in (401,403) or "API_KEY_INVALID" in detail or "API key not valid" in detail: cat="auth"
-            elif e.code==429: cat="rate"
-            elif e.code in (400,404): cat="model"
-            else: cat="network"  # includes transient 5xx
-            _agent_diag["gemini_last_error"]=cat; _agent_diag["gemini_http_code"]=e.code
+        for thinking in (True,False):  # minimal thinking = faster; strip it if a model rejects it
+            gen={"maxOutputTokens":tokens}
+            if thinking: gen["thinkingConfig"]={"thinkingLevel":"minimal"}
+            body=json.dumps({"systemInstruction":{"parts":[{"text":system}]},
+                "contents":[{"role":"user","parts":[{"text":user}]}],
+                "generationConfig":gen}).encode()
+            req=urllib.request.Request(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
+            try:
+                d=json.loads(urllib.request.urlopen(req,timeout=timeout).read().decode())
+            except urllib.error.HTTPError as e:
+                detail=""
+                try: detail=e.read().decode(errors="ignore")
+                except Exception: pass
+                if e.code in (401,403) or "API_KEY_INVALID" in detail or "API key not valid" in detail: cat="auth"
+                elif e.code==429: cat="rate"
+                elif e.code in (400,404): cat="model"
+                else: cat="network"
+                _agent_diag["gemini_last_error"]=cat; _agent_diag["gemini_http_code"]=e.code
+                _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+                print(f"[agent] gemini http {e.code} category={cat} model={model} thinking={thinking}",flush=True)
+                if e.code==400 and thinking: continue  # same model, no thinkingConfig
+                if cat in ("model","rate","network") and not last: break  # next model
+                raise
+            except Exception as e:
+                _agent_diag["gemini_last_error"]="network"; _agent_diag["gemini_http_code"]=None
+                _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+                print(f"[agent] gemini network error {type(e).__name__} model={model}",flush=True)
+                if not last: break
+                raise
+            parts=(((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+            out="".join(part.get("text","") for part in parts).strip()
+            if out:
+                _agent_diag["gemini_last_error"]="none"; _agent_diag["gemini_http_code"]=200
+                _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+                return out
+            _agent_diag["gemini_last_error"]="model"; _agent_diag["gemini_http_code"]=200
             _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
-            print(f"[agent] gemini http {e.code} category={cat} model={model}",flush=True)
-            # Transient/model/rate: retry once on the next model in the chain.
-            if cat in ("model","rate","network") and not last: continue
-            raise
-        except Exception as e:
-            _agent_diag["gemini_last_error"]="network"; _agent_diag["gemini_http_code"]=None
-            _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
-            print(f"[agent] gemini network error {type(e).__name__} model={model}",flush=True)
-            if not last: continue
-            raise
-        parts=(((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
-        out="".join(part.get("text","") for part in parts).strip()
-        if out:
-            _agent_diag["gemini_last_error"]="none"; _agent_diag["gemini_http_code"]=200
-            _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
-            return out
-        _agent_diag["gemini_last_error"]="model"; _agent_diag["gemini_http_code"]=200
-        _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
-        if not last: continue
+            break  # empty answer: next model
     return None
 def agent_llm(task,transcript,question="",hear="ur"):
     system,user=_agent_prompts(task,transcript,question,hear)
     groq_key=_env_key("GROQ_API_KEY"); gemini_key=_env_key("GEMINI_API_KEY")
     if groq_key:
         try:
-            out=_groq_llm(system,user)
+            out=_groq_llm(system,user,task)
             if out: _agent_diag["last_error"]="none"; return out
         except Exception:
             if _agent_diag["groq_last_error"]!="auth" or not gemini_key:
@@ -467,7 +478,7 @@ def agent_llm(task,transcript,question="",hear="ur"):
             print("[agent] groq auth failed, trying gemini",flush=True)
     if gemini_key:
         try:
-            out=_gemini_llm(system,user)
+            out=_gemini_llm(system,user,task)
             if out: _agent_diag["last_error"]="none"; return out
         except Exception:
             _agent_diag["last_error"]=_agent_diag["gemini_last_error"]; raise
