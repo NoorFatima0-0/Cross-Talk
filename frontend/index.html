@@ -414,8 +414,12 @@ async function openFile(id,name){let r;try{r=await fetch("/api/files/"+id,{heade
  let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.target="_blank";a.click()}
 async function delFile(id){await api("/api/files/"+id,{method:"DELETE"});loadFiles()}
 document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeDrawer()}
- if(e.key==="Enter"&&document.activeElement.id==="joinCode")joinMeeting();
- if(e.key==="Enter"&&document.activeElement.id==="password")primaryAuth();
- if(e.key==="Enter"&&document.activeElement.id==="chatInput")sendChat();});
+ if(e.key!=="Enter"||e.isComposing)return;
+ let id=document.activeElement?.id;
+ if(id==="joinCode")joinMeeting();
+ if(id==="password")primaryAuth();
+ if(id==="chatInput"){e.preventDefault();sendChat()}
+ if((id==="agentQ"||id==="drawerQ")&&!e.shiftKey){e.preventDefault();
+  if(document.activeElement.value.trim())agentTask("explain",id==="drawerQ"?"drawerOut":"agentOut")}});
 if(token&&user)showApp();
 </script></body></html>

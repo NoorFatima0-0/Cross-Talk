@@ -353,10 +353,13 @@ def agent_local(task,transcript,question=""):
     return agent_local("summary",transcript,question)
 
 
-# ---------- LLM brain (Groq, backend key only; rule-based fallback) ----------
-def agent_llm(task,transcript,question="",hear="ur"):
-    key=os.environ.get("GROQ_API_KEY","").strip().strip('"').strip("'")
-    if not key: _agent_diag["last_error"]="auth"; return None
+# ---------- LLM brain (Groq, then Gemini on auth failure; rule-based fallback) ----------
+_agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
+             "provider":"none","groq_last_error":"none","gemini_last_error":"none",
+             "gemini_model":os.environ.get("GEMINI_MODEL","gemini-3.8-flash")}
+def _env_key(name):
+    return os.environ.get(name,"").strip().strip('"').strip("'")
+def _agent_prompts(task,transcript,question,hear):
     lines=_clean_lines(transcript)
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
     style=("Reply in Roman Urdu mixed with common English words, natural spoken style, not pure formal Urdu."
@@ -376,6 +379,10 @@ def agent_llm(task,transcript,question="",hear="ur"):
         user=(f"Question: {question or 'Explain the last point discussed.'}\n\n"
               "If the question is about the meeting, answer from the transcript and explain simply. "
               "If it is a general question, answer it directly with full information.\n\nTranscript:\n"+transcript_text)
+    return system,user
+def _groq_llm(system,user):
+    key=_env_key("GROQ_API_KEY")
+    if not key: _agent_diag["groq_last_error"]="auth"; return None
     base=os.environ.get("GROQ_BASE_URL","https://api.groq.com/openai/v1").rstrip("/")
     models=[os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),"openai/gpt-oss-20b"]
     for i,model in enumerate(models):
@@ -388,22 +395,78 @@ def agent_llm(task,transcript,question="",hear="ur"):
             d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
         except urllib.error.HTTPError as e:
             cat="auth" if e.code in (401,403) else "rate" if e.code==429 else "model" if e.code in (400,404) else "network"
-            _agent_diag["last_error"]=cat; print(f"[agent] groq http {e.code} category={cat} model={model}",flush=True)
+            _agent_diag["groq_last_error"]=cat; print(f"[agent] groq http {e.code} category={cat} model={model}",flush=True)
             if cat=="model" and i==0: continue
             raise
         except Exception as e:
-            _agent_diag["last_error"]="network"; print(f"[agent] groq network error {type(e).__name__}",flush=True); raise
-        _agent_diag["last_error"]="none"; _agent_diag["model"]=model
+            _agent_diag["groq_last_error"]="network"; print(f"[agent] groq network error {type(e).__name__}",flush=True); raise
+        _agent_diag["groq_last_error"]="none"; _agent_diag["model"]=model; _agent_diag["provider"]="groq"
         out=d["choices"][0]["message"]["content"].strip()
         return out or None
     return None
+def _gemini_llm(system,user):
+    key=_env_key("GEMINI_API_KEY")
+    if not key: _agent_diag["gemini_last_error"]="auth"; return None
+    models=[os.environ.get("GEMINI_MODEL","gemini-3.8-flash"),"gemini-3.5-flash-lite"]
+    for i,model in enumerate(models):
+        body=json.dumps({"systemInstruction":{"parts":[{"text":system}]},
+            "contents":[{"role":"user","parts":[{"text":user}]}],
+            "generationConfig":{"temperature":0.4,"maxOutputTokens":1600}}).encode()
+        req=urllib.request.Request(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            data=body,headers={"Content-Type":"application/json","x-goog-api-key":key})
+        try:
+            d=json.loads(urllib.request.urlopen(req,timeout=30).read().decode())
+        except urllib.error.HTTPError as e:
+            detail=""
+            try: detail=e.read().decode(errors="ignore")
+            except Exception: pass
+            if e.code in (401,403) or "API_KEY_INVALID" in detail or "API key not valid" in detail: cat="auth"
+            elif e.code==429: cat="rate"
+            elif e.code in (400,404): cat="model"
+            else: cat="network"
+            _agent_diag["gemini_last_error"]=cat; print(f"[agent] gemini http {e.code} category={cat} model={model}",flush=True)
+            if cat in ("model","rate") and i==0 and model!=models[1]: continue
+            raise
+        except Exception as e:
+            _agent_diag["gemini_last_error"]="network"; print(f"[agent] gemini network error {type(e).__name__}",flush=True); raise
+        parts=(((d.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
+        out="".join(part.get("text","") for part in parts).strip()
+        if out:
+            _agent_diag["gemini_last_error"]="none"; _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
+            return out
+        _agent_diag["gemini_last_error"]="model"
+        if i==0: continue
+    return None
+def agent_llm(task,transcript,question="",hear="ur"):
+    system,user=_agent_prompts(task,transcript,question,hear)
+    groq_key=_env_key("GROQ_API_KEY"); gemini_key=_env_key("GEMINI_API_KEY")
+    if groq_key:
+        try:
+            out=_groq_llm(system,user)
+            if out: _agent_diag["last_error"]="none"; return out
+        except Exception:
+            if _agent_diag["groq_last_error"]!="auth" or not gemini_key:
+                _agent_diag["last_error"]=_agent_diag["groq_last_error"]; raise
+            print("[agent] groq auth failed, trying gemini",flush=True)
+    if gemini_key:
+        try:
+            out=_gemini_llm(system,user)
+            if out: _agent_diag["last_error"]="none"; return out
+        except Exception:
+            _agent_diag["last_error"]=_agent_diag["gemini_last_error"]; raise
+    _agent_diag["last_error"]="auth"
+    return None
 
-_agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b")}
 @app.get("/api/agent/status")
 def agent_status():
-    key=os.environ.get("GROQ_API_KEY","").strip().strip('"').strip("'")
+    key=_env_key("GROQ_API_KEY"); gkey=_env_key("GEMINI_API_KEY")
     return {"key_present":bool(key),"key_looks_valid":key.startswith("gsk_") and len(key)>20,
-            "model":_agent_diag["model"],"last_error":_agent_diag["last_error"]}
+            "gemini_key_present":bool(gkey),
+            "model":_agent_diag["model"],"gemini_model":_agent_diag["gemini_model"],
+            "provider":_agent_diag["provider"],"last_error":_agent_diag["last_error"],
+            "groq_last_error":_agent_diag["groq_last_error"],
+            "gemini_last_error":_agent_diag["gemini_last_error"]}
 
 @app.post("/api/agent")
 async def agent(req: Request, authorization: str = Header(default="")):
