@@ -77,7 +77,7 @@ def detect_local(text):
 # natural wording, common English technical terms kept. Best-effort: Urdu script
 # omits short vowels, so transliteration uses a common-word dictionary first and
 # letter mapping after; Google romanization is used when the provider returns it.
-_UR_SPOKEN=[("براہ کرم","پلیز"),("براہِ کرم","پلیز"),("آغاز","شروع"),("اختتام","ختم"),
+_UR_SPOKEN=[("براہ کرم","پلیز"),("براہِ کرم","پلیز"),("برائے مہربانی","پلیز"),("جلسہ","meeting"),("آغاز","شروع"),("اختتام","ختم"),
 ("ارسال کریں","بھیج دیں"),("ارسال کر دیں","بھیج دیں"),("موصول ہوا","مل گیا"),("موصول ہوئی","مل گئی"),
 ("فراہم کریں","دے دیں"),("ملاقات","meeting"),("اجلاس","meeting"),("پیشکش","presentation"),("میٹنگ","meeting"),("رپورٹ","report"),("بجٹ","budget"),
 ("ای میل","email"),("ایمیل","email"),("فائل","file"),("لنک","link"),("اسکرین شیئر","screen share"),
@@ -169,6 +169,9 @@ def style_translation(out,target,roman_hint=""):
                         ("mulaqat","meeting"),("ajalas","meeting"),("ijlas","meeting"),("ajlas","meeting"),
                         ("khulasa","summary"),("paigham","message"),("dastaveez","document"),
                         ("taakheer","dair"),("helo","hello"),("majhe","mujhe"),("apani","apni"),
+                        ("kise","kaise"),("hen","hain"),("jalsah","meeting"),("jalsa","meeting"),
+                        ("sharo","shuru"),("baraye maharbani","please"),("baraye meharbani","please"),
+                        ("maharbani","please"),("meharbani","please"),("bhejen","bhej dein"),
                         ("tyar","tayyar"),("karin","karein"),("bhegen","bhej dein"),("bhejein","bhej dein"),
                         ("parizntation","presentation"),("peshkash","presentation"),("peshakash","presentation")]:
                 cap=re.sub(r"\b"+re.escape(a)+r"\b",b,cap,flags=re.I)
@@ -623,13 +626,19 @@ async def ws(websocket: WebSocket, code: str):
                     m["host"]=peer_id
                     await websocket.send_json({"type":"admitted","code":code,"you":peer_id,"roster":roster(m),"transcript":m.get("transcript",[])})
                     await broadcast(m,{"type":"roster","roster":roster(m)},exclude=peer_id)
+                    # guests who arrived before the host: surface their requests now
+                    for pid,p in list(m["peers"].items()):
+                        if not p["admitted"] and pid!=peer_id:
+                            await websocket.send_json({"type":"join_request","id":pid,"name":p["name"],"hear":p["hear"]})
                 elif admitted:
                     await websocket.send_json({"type":"admitted","code":code,"you":peer_id,"roster":roster(m),"transcript":m.get("transcript",[])})
                 else:
                     await websocket.send_json({"type":"waiting","message":"Waiting for the host to let you in..."})
                     host=m["peers"].get(m["host"] or "")
                     if host: await send(host,{"type":"join_request","id":peer_id,"name":m["peers"][peer_id]["name"],"hear":m["peers"][peer_id]["hear"]})
-                    else: await websocket.send_json({"type":"not_found","message":"Meeting not found. Please check the code and try again."})
+                    # host created the code but may not be connected yet: guest stays
+                    # in the waiting room; ping_status re-sends the request.
+                    else: await websocket.send_json({"type":"waiting","message":"Waiting for the host to let you in..."})
                 continue
             if not peer_id or peer_id not in m["peers"]: continue
             me=m["peers"][peer_id]

@@ -137,7 +137,11 @@ $("setCaptions").checked=localStorage.getItem("ct_cap")!=="0";$("setMic").checke
 
 function unlockVoice(){try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume()}catch(e){}try{speechSynthesis.resume()}catch(e){}}
 async function createMeeting(){unlockVoice();try{let d=await api("/api/meetings/create",{method:"POST"});startRoom(d.code,true)}catch(e){toast(e.message)}}
-function parseCode(v){v=(v||"").trim();try{let u=new URL(v);return u.searchParams.get("join")||v}catch(e){let m=v.match(/[A-Za-z0-9]{3}-[A-Za-z0-9]{3}/);return m?m[0]:v}}
+function parseCode(v){v=(v||"").trim();try{let u=new URL(v);let j=u.searchParams.get("join");if(j)v=j}catch(e){}
+ let m=v.match(/[A-Za-z0-9]{3}\s*-\s*[A-Za-z0-9]{3}/);if(m)return m[0].replace(/\s/g,"").toUpperCase();
+ let bare=v.replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+ if(/^[A-Z0-9]{6}$/.test(bare))return bare.slice(0,3)+"-"+bare.slice(3);
+ return v}
 async function joinMeeting(){unlockVoice();let c=parseCode($("joinCode").value);if(!c){toast("Please enter the meeting code.");return}
  try{let d=await api("/api/meetings/"+encodeURIComponent(c)+"/exists");
  if(!d.exists){showModal(`<h3>Meeting not found</h3><p>Please check the code and try again.</p><button class="blue" onclick="closeModal()">OK</button>`);return}
@@ -151,14 +155,21 @@ async function getMedia(){try{try{localStream=await navigator.mediaDevices.getUs
 async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];started=Date.now();recorded=false;admittedFlag=false;inRoom=true;leaving=false;captionsOn=true;
  try{history.pushState({crosstalkRoom:true},"")}catch(e){}
  $("appView").classList.add("hidden");$("roomView").classList.remove("hidden");$("roomHear").value=$("hear").value;
- await getMedia();renderTiles();if(localStream)monitorSpeaking(localStream,clientId);connectWS(host?"create":"join");
+ let mediaP=getMedia().then(()=>{renderTiles();if(localStream)monitorSpeaking(localStream,clientId);
+  // media arrived after peers were made (slow permission): add tracks + renegotiate
+  if(localStream)for(let id in pcs){let pc=pcs[id];
+   localStream.getTracks().forEach(t=>{if(!pc.getSenders().some(s=>s.track===t))tuneVideoSender(pc.addTrack(t,localStream))});
+   pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})).catch(()=>{})}});
+ await Promise.race([mediaP,new Promise(r=>setTimeout(r,6000))]); // never let a stuck camera prompt block joining
+ renderTiles();connectWS(host?"create":"join");
  if(!host)showModal(`<h3>Waiting room</h3><p>Waiting for the host to let you in...</p><button class="ghost" onclick="leave()">Cancel</button>`);
  else setTimeout(invite,600);
  updateButtons();setListenState();}
 function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=new WebSocket(`${proto}://${location.host}/ws/${encodeURIComponent(code)}`);
  ws.onopen=()=>{ws.send(JSON.stringify({type:kind,clientId,name:localStorage.getItem("ct_name")||user.name,hear:$("roomHear").value,muted}));
   let q=wsQueue;wsQueue=[];q.forEach(o=>{try{ws.send(JSON.stringify(o))}catch(e){}})};
- ws.onmessage=e=>{ // never await here: lines/chat/signals are handled in parallellet m=JSON.parse(e.data);
+ ws.onmessage=e=>{ // never await here: lines/chat/signals are handled in parallel
+  let m;try{m=JSON.parse(e.data)}catch(err){return}
   if(m.type==="not_found"){showModal(`<h3>Meeting not found</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
   if(m.type==="waiting"){/* modal already */}
   if(m.type==="join_request"&&isHost){showModal(`<h3>${m.name} wants to join</h3><p>Hears in: ${m.hear}</p><div class="row"><button class="blue" onclick="admit('${m.id}')">Accept</button><button class="ghost" onclick="decline('${m.id}')">Decline</button></div>`)}
