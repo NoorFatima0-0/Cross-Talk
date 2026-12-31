@@ -108,7 +108,7 @@ let icePromise=null;
 let token=localStorage.getItem("ct_token")||"", user=JSON.parse(localStorage.getItem("ct_user")||"null");
 let ws=null,code="",isHost=false,clientId=Math.random().toString(36).slice(2,10),roster=[],localStream=null,pcs={},remoteStreams={};
 let muted=false,camOn=false,hand=false,transcript=[],chatLog=[],started=0,recorder=null,recorded=false,recognition=null;
-let admittedFlag=false,inRoom=false,leaving=false,recogWanted=false,recogRetry=0,recogTimer=null,screenStream=null,sharing=false,cameraTrack=null,wsQueue=[],audioCtx=null,micWarned=false;
+let admittedFlag=false,inRoom=false,leaving=false,recogWanted=false,recogRetry=0,recogTimer=null,recogRunning=false,recogWatchdog=null,pendingInterim='',pendingTimer=null,committedPrefix='',lineUid=0,lastCommit={text:'',at:0};screenStream=null,sharing=false,cameraTrack=null,wsQueue=[],audioCtx=null,micWarned=false;
 function toast(t){let d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
 async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+token};if(opt.body&&typeof opt.body==="object"&&!(opt.body instanceof FormData)){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(opt.body)}
  let r;try{r=await fetch(path,opt)}catch(e){throw new Error("CrossTalk server is not online yet. Please open the hosted CrossTalk link, then try again.")}
@@ -195,7 +195,7 @@ function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=ne
   if(m.type==="chat"){chatLog.push(m);if(m.entry)addTranscriptEntry(m.entry);showChatLine(m)}
   if(m.type==="line"){if(m.entry)addTranscriptEntry(m.entry);receiveLine(m)}
   if(m.type==="signal"){handleSignal(m)}
-  if(m.type==="force_mute"){muted=true;localStream?.getAudioTracks().forEach(t=>t.enabled=false);updateButtons();toast("The host muted you.")}
+  if(m.type==="force_mute"){muted=true;localStream?.getAudioTracks().forEach(t=>t.enabled=false);stopRecognition();updateButtons();setListenState();toast("The host muted you.")}
   if(m.type==="removed"||m.type==="ended"){showModal(`<h3>Meeting ended</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
  };
  ws.onclose=()=>{if(inRoom&&!leaving)setTimeout(()=>{if(inRoom&&!leaving&&(!ws||ws.readyState>1))connectWS(isHost?"create":"join")},1500)};
@@ -304,7 +304,7 @@ function openPanel(kind){let d=$("drawer");d.classList.remove("hidden");
   ${isHost&&p.id!==clientId?`<span><button class="ghost" onclick="sendWS({type:'host_mute',id:'${p.id}'})">Mute</button> <button class="ghost" onclick="sendWS({type:'host_remove',id:'${p.id}'})">Remove</button></span>`:""}</div>`).join("");
  if(kind==="chat")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Chat</h3><div id="chatBox"></div>
   <div class="row"><input id="chatInput" placeholder="Type a message"><button class="blue" style="flex:0" onclick="sendChat()">Send</button></div>`;
- if(kind==="transcript"){d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Live Transcript</h3><div id="transcriptBox"></div>`;renderTranscript()}
+ if(kind==="transcript"){d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>Live Transcript</h3><p class="muted" id="transcriptStatus">● Listening… speak now</p><div id="transcriptBox"></div><div id="liveLine" class="tline muted"></div>`;renderTranscript()}
  if(kind==="agent")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>AI Agent <span class="dot"></span> Ready</h3>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('summary','drawerOut')">Summarize</button>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('action','drawerOut')">Action items</button>
@@ -340,41 +340,86 @@ function setListenState(msg){let el=$("listenState");if(!el)return;
  else if(!admittedFlag){el.textContent="Waiting to join…";el.classList.add("off")}
  else if(!(window.SpeechRecognition||window.webkitSpeechRecognition)){el.textContent="Transcript listening not supported in this browser";el.classList.add("off")}
  else{el.textContent="● Listening… speak now";el.classList.remove("off")}}
-function stopRecognition(){recogWanted=false;clearTimeout(recogTimer);try{recognition?.stop()}catch(e){}}
+function normText(t){return (t||"").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu," ").replace(/\s+/g," ").trim()}
+function stripCommitted(t){
+  if(!committedPrefix)return t;
+  let nt=normText(t),np=normText(committedPrefix);
+  if(nt===np)return "";
+  if(nt.startsWith(np+" ")){let words=t.trim().split(/\s+/);return words.slice(np.split(" ").length).join(" ").trim()}
+  // recognition rewrote earlier words: strip longest common word prefix
+  let a=nt.split(" "),b=np.split(" "),i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;
+  if(i>=Math.min(3,b.length))return t.trim().split(/\s+/).slice(i).join(" ").trim();
+  return t}
+function commitLine(raw){
+  let t=stripCommitted((raw||"").trim());if(!t||muted)return false;
+  let now=Date.now();
+  if(normText(t)===normText(lastCommit.text)&&now-lastCommit.at<1200)return false; // same event twice only
+  lastCommit={text:t,at:now};
+  addOwnTranscript(t,"speech");
+  sendWS({type:"line",text:t,full:t,final:true,uid:lineUid++});
+  let ll=$("liveLine");if(ll)ll.textContent="";
+  return true}
+function commitPending(){
+  clearTimeout(pendingTimer);
+  if(pendingInterim&&pendingInterim.split(/\s+/).length>=2)commitLine(pendingInterim);
+  pendingInterim="";committedPrefix=""}
+function schedulePendingCommit(){
+  clearTimeout(pendingTimer);
+  // If the browser never sends a final result (common on mobile / pause / network),
+  // commit what was heard after a short pause instead of losing the sentence.
+  pendingTimer=setTimeout(()=>{if(pendingInterim){commitLine(pendingInterim);committedPrefix=pendingInterim;pendingInterim=""}},1800)}
+function stopRecognition(){recogWanted=false;clearTimeout(recogTimer);clearInterval(recogWatchdog);
+  commitPending();
+  try{recognition?.stop()}catch(e){} recogRunning=false}
 function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!SR){setListenState("Transcript listening not supported in this browser — use Chrome/Edge");return}
  if(!admittedFlag||muted||!inRoom||leaving)return;
  recogWanted=true;
- if(recognition){try{recognition.start()}catch(e){}return}
- recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.maxAlternatives=1;
- recognition.lang=navigator.language||"en-US"; // speaker's own device language
- let uid=0,sentPrefix="",lastPreview="",lastPreviewAt=0;
- recognition.onstart=()=>{recogRetry=0;setListenState()};
- recognition.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){let t=e.results[i][0].transcript.trim();if(!t||muted)continue;
-   if(e.results[i].isFinal){
-     let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();
-     addOwnTranscript(t,"speech");
-     sendWS({type:"line",text:rest||t,full:t,final:true,uid});
-     uid++;sentPrefix="";lastPreview="";lastPreviewAt=0;
-   }else{
-     let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();if(!rest)continue;
-     let cut=chunkCut(rest);
-     if(cut>0&&cut<rest.length){let chunk=rest.slice(0,cut).trim();
-       if(chunk){sendWS({type:"line",text:chunk,chunk:true,uid});sentPrefix=t.slice(0,sentPrefix.length+cut);lastPreview="";continue}}
-     let now=Date.now();
-     if(rest!==lastPreview&&rest.length>=2&&now-lastPreviewAt>=300){
-       lastPreview=rest;lastPreviewAt=now;sendWS({type:"line",text:rest,interim:true,uid})}
-   }}};
- recognition.onerror=e=>{
-   if(e.error==="not-allowed"||e.error==="service-not-allowed"){recogWanted=false;setListenState("Mic blocked — allow microphone in browser settings");
+ let track=localStream?.getAudioTracks?.()[0];
+ if(track&&track.readyState==="ended"){setListenState("Microphone disconnected — check your microphone");return}
+ if(recogRunning)return;
+ clearTimeout(recogTimer);
+ // Fresh instance every (re)start: reusing a stopped Chrome instance often
+ // throws InvalidStateError silently and listening never resumes.
+ let rec=new SR();recognition=rec;
+ rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+ let lang=navigator.language||"en-US";rec.lang=/^ur/i.test(lang)?"ur-PK":lang;
+ rec.onstart=()=>{if(recognition===rec){recogRunning=true;recogRetry=0;setListenState();
+   let st=$("transcriptStatus");if(st)st.textContent="● Listening… speak now"}};
+ rec.onresult=e=>{if(recognition!==rec||muted)return;
+   for(let i=e.resultIndex;i<e.results.length;i++){
+     let t=(e.results[i][0].transcript||"").trim();if(!t)continue;
+     if(e.results[i].isFinal){
+       clearTimeout(pendingTimer);pendingInterim="";
+       commitLine(t);committedPrefix="";
+     }else{
+       pendingInterim=t;
+       let ll=$("liveLine");if(ll)ll.textContent=user.name+": "+stripCommitted(t)+" …";
+       let st=$("transcriptStatus");if(st)st.textContent="● Listening… hearing you";
+       // Long speech: commit in chunks so nothing waits for one huge final.
+       let rest=stripCommitted(t);
+       if(rest.split(/\s+/).length>=14){if(commitLine(t))committedPrefix=t;pendingInterim=""}
+       else schedulePendingCommit();
+     }}};
+ rec.onerror=e=>{if(recognition!==rec)return;
+   if(e.error==="not-allowed"||e.error==="service-not-allowed"){recogWanted=false;
+     setListenState("Mic blocked — allow microphone in browser settings");
      if(!micWarned){micWarned=true;toast("Microphone is blocked. Allow it in browser settings, then unmute.")}}
    else if(e.error==="audio-capture"){setListenState("No microphone found")}
-   // no-speech / network / aborted: onend restarts with backoff
+   // no-speech / network / aborted: onend commits pending + restarts
  };
- recognition.onend=()=>{if(recogWanted&&inRoom&&admittedFlag&&!muted&&!leaving){
-   recogRetry=Math.min(recogRetry+1,6);
-   clearTimeout(recogTimer);recogTimer=setTimeout(()=>{try{recognition.start()}catch(e){}},Math.min(400*recogRetry,3000))}};
- try{recognition.start()}catch(e){}}
+ rec.onend=()=>{if(recognition!==rec)return;recogRunning=false;
+   if(!muted)commitPending(); else {pendingInterim="";committedPrefix=""}
+   if(recogWanted&&inRoom&&admittedFlag&&!muted&&!leaving){
+     recogRetry=Math.min(recogRetry+1,6);
+     clearTimeout(recogTimer);
+     recogTimer=setTimeout(startRecognition,Math.min(250*recogRetry,1500))}};
+ try{rec.start();recogRunning=true}catch(e){recogRunning=false;
+   clearTimeout(recogTimer);recogTimer=setTimeout(startRecognition,600)}
+ clearInterval(recogWatchdog);
+ recogWatchdog=setInterval(()=>{ // watchdog: listening must never silently die
+   if(recogWanted&&inRoom&&admittedFlag&&!muted&&!leaving&&!recogRunning)startRecognition()},4000);
+ setListenState()}
 function receiveLine(m){/* speech goes to live transcript only */}
 async function replaceVideoTrack(track){for(let id in pcs){let pc=pcs[id];let sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");
   if(sender&&track){try{await sender.replaceTrack(track);tuneVideoSender(sender)}catch(e){}}

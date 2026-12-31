@@ -101,7 +101,7 @@ def auth_user(authorization=""):
 def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
     "database":"postgres" if IS_PG else "sqlite",
     "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),"db_error":DB_ERROR,
-    "version":"english-professional-1"}
+    "version":"transcript-fix-1"}
 @app.get("/api/ice")
 def ice_config():
     servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
@@ -610,12 +610,18 @@ async def send(peer,msg):
     if not peer or peer.get("ws") is None: return
     try: await peer["ws"].send_json(msg)
     except Exception: pass
-def add_transcript(m,name,text,kind):
+def add_transcript(m,name,text,kind,uid=None,peer=None):
     text=(text or "").strip()
     if not text: return None
     now=time.time()
-    for e in reversed(m.get("transcript",[])[-8:]):  # duplicate final line within 4s
-        if e["name"]==name and e["text"]==text and e["kind"]==kind and now-e.get("ts",0)<4: return e
+    seen=m.setdefault("_seen_uids",set())
+    if uid is not None and peer:
+        k=(peer,uid)
+        if k in seen: return None
+        seen.add(k)
+    else:
+        for e in reversed(m.get("transcript",[])[-4:]):  # exact resend only, distinct repeats kept
+            if e["name"]==name and e["text"]==text and e["kind"]==kind and now-e.get("ts",0)<1.5: return e
     entry={"id":secrets.token_hex(6),"name":name,"text":text,"kind":kind,"ts":now}
     m.setdefault("transcript",[]).append(entry)
     return entry
@@ -689,7 +695,7 @@ async def ws(websocket: WebSocket, code: str):
                 entry=None
                 if t=="chat": entry=add_transcript(m,me["name"],msg.get("text"),"chat")
                 if t=="line" and (msg.get("final") or (not msg.get("interim") and not msg.get("chunk"))):
-                    entry=add_transcript(m,me["name"],msg.get("full") or msg.get("text"),"speech")
+                    entry=add_transcript(m,me["name"],msg.get("full") or msg.get("text"),"speech",uid=msg.get("uid"),peer=peer_id)
                 if entry:
                     out["entry"]=entry
                     await websocket.send_json({"type":"transcript_entry","entry":entry})
