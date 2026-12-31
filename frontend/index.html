@@ -18,18 +18,25 @@ label{font-size:13px;font-weight:700;color:#48607f;display:block;margin:14px 0 6
 .stage[data-n="4"]{grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr}.stage[data-n="5"],.stage[data-n="6"]{grid-template-columns:repeat(3,1fr);grid-template-rows:1fr 1fr}.stage[data-n="7"],.stage[data-n="8"],.stage[data-n="9"]{grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr)}
 .tile{background:#16283f;border-radius:10px;position:relative;overflow:hidden;display:grid;place-items:center;min-height:0;min-width:0;width:100%;height:100%}.tile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center;display:block;background:#000}#localVideo{transform:scaleX(-1)}#localVideo.sharing{transform:none}.listening{color:#7ee2a8;font-size:13px;font-weight:700}.listening.off{color:#fca5a5}.avatar{width:92px;height:92px;border-radius:50%;background:#1266e3;display:grid;place-items:center;font-size:34px;font-weight:800}
 .tname{position:absolute;left:10px;bottom:10px;background:#000a;padding:5px 10px;border-radius:20px;font-size:13px}
-.caption{position:absolute;left:0;right:0;bottom:104px;z-index:5;pointer-events:none;text-align:center;font-size:clamp(18px,3vw,28px);font-weight:700;padding:6px 16px;text-shadow:0 2px 8px #000}.caption:not(:empty){background:linear-gradient(transparent,#000a)}
+
 .controls{flex:0 0 auto;display:flex;gap:6px;justify-content:center;flex-wrap:wrap;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:#0b1a2e}.controls button{background:#22364f;color:#fff;padding:8px 10px;font-size:13px}.controls .red{background:#e33}.controls .on{background:#1266e3}
 .statuspill{flex:0 0 auto;display:flex;align-items:center;justify-content:center;padding:3px 6px;background:#0b1a2e;font-size:13px}.statuspill select{width:auto;padding:4px 6px;font-size:13px}
 .drawer{position:fixed;right:0;top:0;bottom:0;width:min(340px,92vw);background:#fff;color:#10233f;z-index:50;padding:18px;box-shadow:-10px 0 40px #0006;overflow:auto}
 .modal{position:fixed;inset:0;background:#0008;display:grid;place-items:center;z-index:60;padding:16px}.modal .card{width:min(460px,100%)}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#10233f;color:#fff;padding:12px 18px;border-radius:24px;z-index:99}
 .row{display:flex;gap:10px;align-items:center}.row>*{flex:1}.listrow{display:flex;justify-content:space-between;gap:10px;padding:14px 0;border-bottom:1px solid #e5edf9;flex-wrap:wrap}
-@media(max-width:760px){.login{grid-template-columns:1fr}.art{padding:24px}.art h1{font-size:32px}.grid,.layout{grid-template-columns:1fr}.stage{gap:3px;padding:3px}.stage[data-n="2"]{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.stage[data-n="3"]{grid-template-columns:1fr;grid-template-rows:repeat(3,1fr)}.stage[data-n="3"] .tile:first-child{grid-column:auto}.controls button{padding:7px 7px;font-size:12px}.caption{bottom:148px}.wrap{padding:14px}}
+@media(max-width:760px){.login{grid-template-columns:1fr}.art{padding:24px}.art h1{font-size:32px}.grid,.layout{grid-template-columns:1fr}.stage{gap:3px;padding:3px}.stage[data-n="2"]{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.stage[data-n="3"]{grid-template-columns:1fr;grid-template-rows:repeat(3,1fr)}.stage[data-n="3"] .tile:first-child{grid-column:auto}.controls button{padding:7px 7px;font-size:12px}.wrap{padding:14px}}
 button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:focus,textarea:focus{outline:2px solid #1266e3;border-color:#1266e3}
 .tile.speaking{outline:3px solid #18b26b;outline-offset:-3px}.tline{padding:9px 0;border-bottom:1px solid #e5edf9}.tline small{color:#64748b}
 .controls button{border-radius:10px}.card{border:1px solid #e3edfb}.badge{display:inline-block;background:#e8f1ff;color:#1266e3;border-radius:20px;padding:2px 9px;font-size:12px;font-weight:700}.fileline{display:flex;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid #e5edf9;flex-wrap:wrap}
-@media(max-width:760px){.controls{gap:5px}.caption{font-size:19px}}
+@media(max-width:760px){.controls{gap:5px}}
+
+.agentgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.agentgrid button{margin:0}
+.empty{padding:28px;text-align:center;color:#64748b;background:#f8fbff;border:1px dashed #c9d9f2;border-radius:14px}
+button:disabled{opacity:.55;cursor:wait}.controls button{min-height:42px}.card h2,.card h3{letter-spacing:-.02em}
+details.transcriptbox summary{cursor:pointer;font-weight:700;color:#1266e3;padding:6px 0}
+#btnMore{display:none}
+@media(max-width:760px){#btnMore{display:block}.controls .more-item{display:none}.controls.show-more .more-item{display:block}}
 </style></head><body>
 <section id="loginView" class="login">
  <div class="art"><div class="bubbles">🎥 💬 ✨</div><h1>Meetings,<br>made smarter.</h1><p>Zoom-like meetings with an AI Agent.</p></div>
@@ -59,22 +66,24 @@ button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:f
   </section>
   <section id="page-recent" class="hidden"><div class="card"><h2>Recent Meetings</h2><div id="recentList"></div></div></section>
   <section id="page-files" class="hidden"><div class="card"><h2>Files</h2>
-   <input type="file" id="fileInput"><button class="blue" style="margin-top:10px" onclick="uploadFile()">Upload file</button>
+   <input type="file" id="fileInput"><button class="blue" style="margin-top:10px" onclick="uploadFile(this)">Upload file</button>
    <div id="filesList"></div></div></section>
   <section id="page-settings" class="hidden"><div class="card"><h2>Settings</h2>
    <label>Display name</label><input id="setName">
-   <label><input type="checkbox" id="setCaptions" style="width:auto"> Captions on by default</label>
    <label><input type="checkbox" id="setMic" style="width:auto"> Microphone on when joining</label>
    <label><input type="checkbox" id="setCam" style="width:auto"> Camera on when joining</label>
    <button class="blue" onclick="saveSettings()">Save settings</button> <span id="saved"></span></div></section>
  </main>
  <aside class="card agent"><h3>AI Agent <span class="dot"></span> Ready</h3>
-  <button class="ghost" onclick="agentTask('summary')">Summarize</button>
+  <div class="agentgrid">
+  <button class="ghost" onclick="agentTask('summary')">Summary</button>
+  <button class="ghost" onclick="agentTask('decisions')">Decisions</button>
   <button class="ghost" onclick="agentTask('action')">Action items</button>
-  <button class="ghost" onclick="agentTask('report')">Make report</button>
+  <button class="ghost" onclick="agentTask('keypoints')">Key points</button>
   <button class="ghost" onclick="agentTask('mytasks')">My tasks</button>
   <button class="ghost" onclick="agentTask('attendance')">Attendance</button>
-  <button class="ghost" onclick="agentTask('pastqa')">Ask about past meeting</button>
+  <button class="ghost" onclick="agentTask('report')">Make report</button>
+  <button class="ghost" onclick="agentTask('pastqa')">Past meeting</button></div>
   <label>Ask the agent</label><textarea id="agentQ" rows="3" placeholder="Ask anything — meeting or general question..."></textarea>
   <button class="blue" onclick="agentTask('explain')">Explain / Ask</button>
   <div class="agentout" id="agentOut">I can summarize, make action items and reports, and explain points.</div></aside>
@@ -83,13 +92,12 @@ button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:f
 
 <section id="roomView" class="room hidden">
  <div class="stage" id="stage" data-n="1"></div>
- <div class="caption" id="caption"></div>
  <div class="statuspill"><span id="listenState" class="listening off">Mic off</span></div>
  <div class="controls">
   <button id="btnMute" onclick="toggleMute()">🎤 Mute</button><button id="btnVideo" onclick="toggleVideo()">🎥 Video</button>
   <button onclick="openPanel('participants')">👥 Participants</button><button onclick="openPanel('chat')">💬 Chat</button>
-  <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnCap" class="on" onclick="toggleCaptions()">CC Captions</button>  <button id="btnRecord" onclick="toggleRecord()">● Record</button><button id="btnShare" onclick="toggleShare()">🖥 Share Screen</button><button onclick="invite()">🔗 Invite</button><button onclick="minimizeMeeting()">▭ Minimize</button>
-  <button onclick="openPanel('files')">📎 Attach File</button><button onclick="openPanel('transcript')">📝 Transcript</button><button onclick="openPanel('agent')">✨ AI Agent</button><button class="red" onclick="leave()">Leave</button>
+  <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnRecord" onclick="toggleRecord()">● Record</button><button id="btnShare" onclick="toggleShare()">🖥 Share Screen</button><button class="more-item" onclick="invite()">🔗 Invite</button><button class="more-item" onclick="minimizeMeeting()">▭ Minimize</button>
+  <button class="more-item" onclick="openPanel('files')">📎 Attach File</button><button class="more-item" onclick="openPanel('transcript')">📝 Transcript</button><button onclick="openPanel('agent')">✨ AI Agent</button><button id="btnMore" onclick="document.querySelector('.controls').classList.toggle('show-more')">••• More</button><button class="red" onclick="leave()">Leave</button>
  </div>
 </section>
 <div id="drawer" class="drawer hidden"></div><div id="modal" class="modal hidden"></div>
@@ -99,7 +107,7 @@ const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 let icePromise=null;
 let token=localStorage.getItem("ct_token")||"", user=JSON.parse(localStorage.getItem("ct_user")||"null");
 let ws=null,code="",isHost=false,clientId=Math.random().toString(36).slice(2,10),roster=[],localStream=null,pcs={},remoteStreams={};
-let muted=false,camOn=false,hand=false,captionsOn=true,transcript=[],chatLog=[],started=0,recorder=null,recorded=false,recognition=null,lastCaptionSeq=0,shownCaptionSeq=0;
+let muted=false,camOn=false,hand=false,transcript=[],chatLog=[],started=0,recorder=null,recorded=false,recognition=null;
 let admittedFlag=false,inRoom=false,leaving=false,recogWanted=false,recogRetry=0,recogTimer=null,screenStream=null,sharing=false,cameraTrack=null,wsQueue=[],audioCtx=null,micWarned=false;
 function toast(t){let d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
 async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+token};if(opt.body&&typeof opt.body==="object"&&!(opt.body instanceof FormData)){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(opt.body)}
@@ -130,16 +138,15 @@ async function restoreSession(){if(!token||!user)return;
   showApp()}catch(e){localStorage.removeItem("ct_token");localStorage.removeItem("ct_user");token="";user=null}}
 function showApp(){$("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("who").textContent=user.name;
  let h=new Date().getHours();$("greeting").textContent=(h<12?"Good morning":h<17?"Good afternoon":"Good evening")+", "+user.name;
- $("setName").value=localStorage.getItem("ct_name")||user.name;captionsOn=localStorage.getItem("ct_cap")!=="0";
+ $("setName").value=localStorage.getItem("ct_name")||user.name;
  loadRecent();loadFiles();
  let join=new URLSearchParams(location.search).get("join");if(join)$("joinCode").value=join;}
 function showPage(p){for(const x of["home","recent","files","settings"])$("page-"+x).classList.toggle("hidden",x!==p);if(p==="recent")loadRecent();if(p==="files")loadFiles()}
-function saveSettings(){localStorage.setItem("ct_name",$("setName").value);localStorage.setItem("ct_cap",$("setCaptions").checked?"1":"0");
- localStorage.setItem("ct_mic",$("setMic").checked?"1":"0");localStorage.setItem("ct_cam",$("setCam").checked?"1":"0");
+function saveSettings(){localStorage.setItem("ct_name",$("setName").value);localStorage.setItem("ct_mic",$("setMic").checked?"1":"0");localStorage.setItem("ct_cam",$("setCam").checked?"1":"0");
  $("saved").textContent="Saved ✓";
  api("/api/settings",{method:"PUT",body:{name:$("setName").value,
-  captions:$("setCaptions").checked,mic:$("setMic").checked,cam:$("setCam").checked}}).catch(()=>{})}
-$("setCaptions").checked=localStorage.getItem("ct_cap")!=="0";$("setMic").checked=localStorage.getItem("ct_mic")!=="0";$("setCam").checked=localStorage.getItem("ct_cam")==="1";
+  mic:$("setMic").checked,cam:$("setCam").checked}}).catch(()=>{})}
+$("setMic").checked=localStorage.getItem("ct_mic")!=="0";$("setCam").checked=localStorage.getItem("ct_cam")==="1";
 
 async function createMeeting(){try{let d=await api("/api/meetings/create",{method:"POST"});startRoom(d.code,true)}catch(e){toast(e.message)}}
 function parseCode(v){v=(v||"").trim();try{let u=new URL(v);let j=u.searchParams.get("join");if(j)v=j}catch(e){}
@@ -157,7 +164,7 @@ async function getMedia(){try{try{localStream=await navigator.mediaDevices.getUs
  catch(e1){localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:localStorage.getItem("ct_cam")==="1"?{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}:false})}
  camOn=localStream.getVideoTracks().some(t=>t.enabled);muted=localStorage.getItem("ct_mic")==="0";
  localStream.getAudioTracks().forEach(t=>t.enabled=!muted);}catch(e){localStream=null;muted=true;toast("Microphone is off. You can still listen and chat.")}updateButtons()}
-async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];started=Date.now();recorded=false;admittedFlag=false;inRoom=true;leaving=false;captionsOn=true;
+async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];started=Date.now();recorded=false;admittedFlag=false;inRoom=true;leaving=false;
  try{history.pushState({crosstalkRoom:true},"")}catch(e){}
  $("appView").classList.add("hidden");$("roomView").classList.remove("hidden");
  let mediaP=getMedia().then(()=>{renderTiles();if(localStream)monitorSpeaking(localStream,clientId);
@@ -276,8 +283,7 @@ async function handleSignal(m){let id=m.from;let pc=pcs[id]||await makePeer(id,f
   if(m.data.ice){if(pc.remoteDescription)await pc.addIceCandidate(m.data.ice);else pc._iceQ.push(m.data.ice)}
  }catch(e){}}
 function updateButtons(){$("btnMute").textContent=muted?"🔇 Unmute":"🎤 Mute";$("btnVideo").textContent=camOn?"🎥 Stop Video":"🎥 Start Video";
- $("btnHand").textContent=hand?"✋ Lower Hand":"✋ Raise Hand";$("btnCap").classList.toggle("on",captionsOn);
-}
+ $("btnHand").textContent=hand?"✋ Lower Hand":"✋ Raise Hand"}
 function toggleMute(){if(!localStream){toast("Microphone is off.");return}muted=!muted;localStream.getAudioTracks().forEach(t=>t.enabled=!muted);sendWS({type:"mute_state",muted});updateButtons();renderTiles();
  if(muted)stopRecognition();else if(admittedFlag)startRecognition();setListenState()}
 async function toggleVideo(){if(!localStream){await getMedia();if(!localStream)return}
@@ -287,7 +293,6 @@ async function toggleVideo(){if(!localStream){await getMedia();if(!localStream)r
    }catch(e){toast("Camera is off.");return}}
  camOn=!camOn;vt.enabled=camOn;updateButtons();renderTiles()}
 function toggleHand(){hand=!hand;sendWS({type:"hand",hand});updateButtons()}
-function toggleCaptions(){captionsOn=!captionsOn;if(!captionsOn)$("caption").textContent="";updateButtons()}
 function invite(){let link=location.origin+"/?join="+code;
  showModal(`<h3>Invite people</h3><p>Meeting code</p><h2>${code}</h2><p class="muted" style="word-break:break-all">${link}</p>
  <div class="row"><button class="blue" onclick="copyText('${code}')">Copy code</button><button class="ghost" onclick="copyText('${link}')">Copy link</button></div>
@@ -313,11 +318,11 @@ function openPanel(kind){let d=$("drawer");d.classList.remove("hidden");
   <button class="blue" style="width:100%;margin:6px 0" onclick="agentTask('explain','drawerOut')">Explain / Ask</button>
   <div class="agentout" id="drawerOut"></div>`;
  if(kind==="files"){d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>📎 Meeting Files</h3>
-  <p class="muted">Client ne WhatsApp ya email par file bheji hai? Yahan is meeting ke saath save kar lo.</p>
-  <label>File kahan se ayi?</label><select id="attachSource"><option>WhatsApp</option><option>Email</option><option>Other</option><option>In meeting</option></select>
-  <label>Note (optional)</label><input id="attachNote" placeholder="e.g. Client ka budget">
+  <p class="muted">Received a file from a client on WhatsApp or email? Save it with this meeting here.</p>
+  <label>Where did this file come from?</label><select id="attachSource"><option>WhatsApp</option><option>Email</option><option>Other</option><option>In meeting</option></select>
+  <label>Note (optional)</label><input id="attachNote" placeholder="e.g. Client budget">
   <label>Choose file</label><input type="file" id="attachInput">
-  <button class="blue" style="width:100%;margin:10px 0" onclick="attachToMeeting()">Attach to this meeting</button>
+  <button class="blue" id="attachBtn" style="width:100%;margin:10px 0" onclick="attachToMeeting(this)">Attach to this meeting</button>
   <div id="meetingFiles"></div>`;loadMeetingFiles()}
  chatLog.forEach(showChatLine);}
 function closeDrawer(){$("drawer").classList.add("hidden")}
@@ -333,11 +338,11 @@ function setListenState(msg){let el=$("listenState");if(!el)return;
  if(msg){el.textContent=msg;el.classList.toggle("off",/off|blocked|not supported/i.test(msg));return}
  if(muted||!localStream){el.textContent="🔇 Mic muted";el.classList.add("off")}
  else if(!admittedFlag){el.textContent="Waiting to join…";el.classList.add("off")}
- else if(!(window.SpeechRecognition||window.webkitSpeechRecognition)){el.textContent="Speech captions not supported in this browser";el.classList.add("off")}
+ else if(!(window.SpeechRecognition||window.webkitSpeechRecognition)){el.textContent="Transcript listening not supported in this browser";el.classList.add("off")}
  else{el.textContent="● Listening… speak now";el.classList.remove("off")}}
 function stopRecognition(){recogWanted=false;clearTimeout(recogTimer);try{recognition?.stop()}catch(e){}}
 function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
- if(!SR){setListenState("Speech captions not supported in this browser — use Chrome/Edge");return}
+ if(!SR){setListenState("Transcript listening not supported in this browser — use Chrome/Edge");return}
  if(!admittedFlag||muted||!inRoom||leaving)return;
  recogWanted=true;
  if(recognition){try{recognition.start()}catch(e){}return}
@@ -346,7 +351,6 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
  let uid=0,sentPrefix="",lastPreview="",lastPreviewAt=0;
  recognition.onstart=()=>{recogRetry=0;setListenState()};
  recognition.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){let t=e.results[i][0].transcript.trim();if(!t||muted)continue;
-   if(captionsOn)$("caption").textContent="You: "+t; // own-speech caption preview: proof the mic hears you
    if(e.results[i].isFinal){
      let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();
      addOwnTranscript(t,"speech");
@@ -371,8 +375,7 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
    recogRetry=Math.min(recogRetry+1,6);
    clearTimeout(recogTimer);recogTimer=setTimeout(()=>{try{recognition.start()}catch(e){}},Math.min(400*recogRetry,3000))}};
  try{recognition.start()}catch(e){}}
-// Captions show the original spoken text, exactly as recognised.
-function receiveLine(m){if(!m.text)return;if(captionsOn)$("caption").textContent=m.name+": "+m.text}
+function receiveLine(m){/* speech goes to live transcript only */}
 async function replaceVideoTrack(track){for(let id in pcs){let pc=pcs[id];let sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");
   if(sender&&track){try{await sender.replaceTrack(track);tuneVideoSender(sender)}catch(e){}}
   else if(track&&localStream){try{tuneVideoSender(pc.addTrack(track,localStream));
@@ -430,37 +433,38 @@ function fileRow(f){return `<div class="fileline"><span>📎 <b>${esc(f.name)}</
  <span><button class="ghost" onclick="openFile(${f.id},'${esc(f.name).replace(/'/g,"")}')">Download</button> <button class="ghost" onclick="delFile(${f.id},true)">Delete</button></span></div>`}
 async function loadRecent(){try{let rows=await api("/api/history");
  let html=rows.length?rows.map(r=>`<div class="listrow"><span><b>${esc(r.title)}</b><br><small class="muted">${new Date(r.ended*1000).toLocaleString()} • ${esc(r.participants.join(", "))}</small>
- <br>${r.recorded?"🎙 Recording saved in Files":"📝 Transcript"}${r.attendance&&r.attendance.length?`<br><small>Attendance: ${esc(r.attendance.map(a=>a.name).join(", "))}</small>`:""}<br><small>${r.transcript.map(t=>esc(t.name)+": "+esc(t.text)).join("<br>")}</small>
+ <br>${r.recorded?"🎙 Recording saved in Files":"📝 Transcript"}${r.attendance&&r.attendance.length?`<br><small>Attendance: ${esc(r.attendance.map(a=>a.name).join(", "))}</small>`:""}<details class="transcriptbox"><summary>View transcript (${r.transcript.length} lines)</summary><small>${r.transcript.map(t=>esc(t.name)+": "+esc(t.text)).join("<br>")||"No transcript."}</small></details>
  ${r.files&&r.files.length?`<div style="margin-top:8px"><b>Meeting files</b>${r.files.map(fileRow).join("")}</div>`:""}</span>
- <span><button class="ghost" onclick="attachModal(${r.id},'${esc(r.code)}')">📎 Attach File</button> <button class="ghost" onclick="askPast(${r.id})">✨ Ask Agent</button> <button class="ghost" onclick="downloadTranscript(${r.id})">Transcript</button> <button class="ghost" onclick="delRecent(${r.id})">Delete</button></span></div>`).join(""):'<p class="muted">No recent meetings yet.</p>';
+ <span><button class="ghost" onclick="attachModal(${r.id},'${esc(r.code)}')">📎 Attach File</button> <button class="ghost" onclick="askPast(${r.id})">✨ Ask Agent</button> <button class="ghost" onclick="downloadTranscript(${r.id})">Transcript</button> <button class="ghost" onclick="delRecent(${r.id})">Delete</button></span></div>`).join(""):'<div class="empty">No recent meetings yet.<br>Create your first meeting above.</div>';
  $("recentList").innerHTML=html;$("recentHome").innerHTML=html;window._recent=rows}catch(e){}}
 function attachModal(hid,code){showModal(`<h3>📎 Attach file to meeting</h3>
- <p class="muted">Client ne WhatsApp ya kisi aur app se file bheji hai? Yahan is meeting ke saath save kar lo.</p>
- <label>File kahan se ayi?</label><select id="mSource"><option>WhatsApp</option><option>Email</option><option>Other</option></select>
- <label>Note (optional)</label><input id="mNote" placeholder="e.g. Client ka budget">
+ <p class="muted">Received a file from a client on WhatsApp or another app? Save it with this meeting here.</p>
+ <label>Where did this file come from?</label><select id="mSource"><option>WhatsApp</option><option>Email</option><option>Other</option></select>
+ <label>Note (optional)</label><input id="mNote" placeholder="e.g. Client budget">
  <label>Choose file</label><input type="file" id="mFile">
- <div class="row" style="margin-top:12px"><button class="blue" onclick="attachToHistory(${hid},'${code}')">Save with meeting</button><button class="ghost" onclick="closeModal()">Cancel</button></div>`)}
-async function attachToHistory(hid,code){let f=$("mFile").files[0];if(!f){toast("Choose a file first.");return}
+ <div class="row" style="margin-top:12px"><button class="blue" onclick="attachToHistory(${hid},'${code}',this)">Save with meeting</button><button class="ghost" onclick="closeModal()">Cancel</button></div>`)}
+let attaching=false;
+async function attachToHistory(hid,code,btn){if(attaching)return;let f=$("mFile").files[0];if(!f){toast("Choose a file first.");return}attaching=true;if(btn){btn.disabled=true;btn.textContent="Saving..."}
  let fd=new FormData();fd.append("file",f);fd.append("meeting_id",hid);fd.append("meeting_code",code);
  fd.append("source",$("mSource").value);fd.append("note",$("mNote").value);
- try{await api("/api/files",{method:"POST",body:fd});closeModal();toast("File saved with meeting ✓");loadRecent();loadFiles()}catch(e){toast(e.message)}}
-async function attachToMeeting(){let f=$("attachInput").files[0];if(!f){toast("Choose a file first.");return}
+ try{let d=await api("/api/files",{method:"POST",body:fd});closeModal();toast(d.deduped?"This file is already saved — no duplicate was created.":"File saved with meeting ✓");loadRecent();loadFiles()}catch(e){toast(e.message)}finally{attaching=false}}
+async function attachToMeeting(btn){if(attaching)return;let f=$("attachInput").files[0];if(!f){toast("Choose a file first.");return}attaching=true;if(btn){btn.disabled=true;btn.textContent="Attaching..."}
  let fd=new FormData();fd.append("file",f);fd.append("meeting_code",code);
  fd.append("source",$("attachSource").value);fd.append("note",$("attachNote").value);
- try{await api("/api/files",{method:"POST",body:fd});toast("File attached to meeting ✓");loadMeetingFiles();loadFiles()}catch(e){toast(e.message)}}
+ try{let d=await api("/api/files",{method:"POST",body:fd});$("attachInput").value="";toast(d.deduped?"This file is already attached — no duplicate was created.":"File attached to meeting ✓");loadMeetingFiles();loadFiles()}catch(e){toast(e.message)}finally{attaching=false;if(btn){btn.disabled=false;btn.textContent="Attach to this meeting"}}}
 async function loadMeetingFiles(){let box=$("meetingFiles");if(!box)return;
  try{let rows=await api("/api/meeting-files?code="+encodeURIComponent(code));
  box.innerHTML=rows.length?"<b>Attached files</b>"+rows.map(fileRow).join(""):'<p class="muted">No files attached yet.</p>'}catch(e){}}
-function askPast(hid){let q=prompt("Purani meeting ke baray mein kya poochna hai?");if(!q)return;
+function askPast(hid){let q=prompt("What would you like to ask about this meeting?");if(!q)return;
  showPage("home");$("agentQ").value=q;window._pastHistoryId=hid;agentTask("pastqa")}
 function downloadTranscript(id){let r=window._recent.find(x=>x.id===id);let blob=new Blob([r.transcript.map(t=>t.name+": "+t.text).join("\n")],{type:"text/plain"});
  let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="CrossTalk-transcript-"+r.code+".txt";a.click()}
 async function delRecent(id){await api("/api/history/"+id,{method:"DELETE"});loadRecent()}
 async function loadFiles(){try{let rows=await api("/api/files");
  $("filesList").innerHTML=rows.length?rows.map(f=>`<div class="listrow"><span><b>${esc(f.name)}</b> ${f.source?`<span class="badge">${esc(f.source)}</span>`:""}${f.meeting_code?` <span class="badge">Meeting ${esc(f.meeting_code)}</span>`:""}<br><small class="muted">${esc(f.kind)} • ${Math.round(f.size/1024)} KB • ${new Date(f.created*1000).toLocaleString()}${f.note?" • "+esc(f.note):""}</small></span>
- <span><button class="ghost" onclick="openFile(${f.id},'${f.name.replace(/'/g,"")}')">Open</button> <button class="ghost" onclick="delFile(${f.id})">Delete</button></span></div>`).join(""):'<p class="muted">No files yet.</p>'}catch(e){}}
-async function uploadFile(){let f=$("fileInput").files[0];if(!f){toast("Choose a file first.");return}
- let fd=new FormData();fd.append("file",f);try{await api("/api/files",{method:"POST",body:fd});toast("Uploaded ✓");loadFiles()}catch(e){toast(e.message)}}
+ <span><button class="ghost" onclick="openFile(${f.id},'${f.name.replace(/'/g,"")}')">Open</button> <button class="ghost" onclick="delFile(${f.id})">Delete</button></span></div>`).join(""):'<div class="empty">No files yet.<br>Reports, recordings and attached files will appear here.</div>'}catch(e){}}
+async function uploadFile(btn){if(attaching)return;let f=$("fileInput").files[0];if(!f){toast("Choose a file first.");return}attaching=true;if(btn)btn.disabled=true;
+ let fd=new FormData();fd.append("file",f);try{let d=await api("/api/files",{method:"POST",body:fd});$("fileInput").value="";toast(d.deduped?"This file already exists — no duplicate was created.":"Uploaded ✓");loadFiles()}catch(e){toast(e.message)}finally{attaching=false;if(btn)btn.disabled=false}}
 async function openFile(id,name){let r;try{r=await fetch("/api/files/"+id,{headers:{Authorization:"Bearer "+token}})}catch(e){toast("CrossTalk server is not online yet. Please open the hosted CrossTalk link, then try again.");return}
  if(!r.ok){toast("This file could not be opened.");return}let blob=await r.blob();
  let a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=name;a.target="_blank";a.click()}

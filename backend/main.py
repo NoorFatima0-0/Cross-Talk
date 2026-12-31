@@ -53,7 +53,7 @@ def init():
                               ("tokens","created","REAL"),("tokens","expires","REAL"),
                               ("history","summary","TEXT"),("history","attendance","TEXT"),("files","content",blob),
                               ("files","meeting_code","TEXT"),("files","meeting_id","INTEGER"),
-                              ("files","source","TEXT"),("files","note","TEXT")]:
+                              ("files","source","TEXT"),("files","note","TEXT"),("files","hash","TEXT")]:
             # PG: IF NOT EXISTS avoids an error that would roll back the CREATEs above
             try: cur.execute(f"ALTER TABLE {table} ADD COLUMN {'IF NOT EXISTS ' if IS_PG else ''}{col} {typ}")
             except Exception: c.rollback() if IS_PG else None
@@ -101,7 +101,7 @@ def auth_user(authorization=""):
 def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
     "database":"postgres" if IS_PG else "sqlite",
     "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),"db_error":DB_ERROR,
-    "version":"full-test-fix-1"}
+    "version":"english-professional-1"}
 @app.get("/api/ice")
 def ice_config():
     servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
@@ -160,7 +160,7 @@ def get_settings(authorization: str = Header(default="")):
 @app.put("/api/settings")
 async def put_settings(req: Request, authorization: str = Header(default="")):
     u=auth_user(authorization); b=await req.json()
-    keep={k:b.get(k) for k in ("name","captions","mic","cam") if k in b}
+    keep={k:b.get(k) for k in ("name","mic","cam") if k in b}
     qexec("UPDATE users SET settings=? WHERE id=?",(json.dumps(keep),u["id"]))
     return keep
 
@@ -199,15 +199,15 @@ def _action_items(lines):
 def agent_local(task,transcript,question="",user_name="",attendance=None):
     lines=_clean_lines(transcript)[-80:]
     texts=[f"{l['name']}: {l['text']}" for l in lines]
-    if not lines: return "Abhi meeting mein koi baat record nahi hui. Pehle kuch bolen ya chat karen, phir main summary bana dunga."
+    if not lines: return "No discussion has been recorded in this meeting yet. Please speak or send a chat message first, and I will prepare the summary."
     participants=sorted(set(l["name"] for l in lines))
     if task in ("keypoints","decisions","topic"):
         if task=="topic":
             recent=[l["text"] for l in lines[-6:]]
-            return "Abhi ki discussion ka topic:\n" + "\n".join(f"• {t}" for t in recent)
+            return "Current discussion topic:\n" + "\n".join(f"• {t}" for t in recent)
         if task=="decisions":
             dec=[t for t in texts if any(w in t.lower() for w in DECISION_WORDS)]
-            return "Decisions:\n"+("\n".join(f"• {d}" for d in dec) if dec else "• Abhi koi final decision record nahi hua.")
+            return "Decisions only:\n"+("\n".join(f"{i}. {d}" for i,d in enumerate(dec,1)) if dec else "No decisions were recorded.")
         seen=set(); key=[]
         for l in lines:
             norm=re.sub(r"\W+","",l["text"].lower())
@@ -221,8 +221,8 @@ def agent_local(task,transcript,question="",user_name="",attendance=None):
         out=["Attendance:"]
         for r in rows:
             mins=""
-            if r.get("joined") and r.get("left"): mins=f" — {max(0,round((r['left']-r['joined'])/60))} min"
-            elif r.get("joined"): mins=" — still in meeting"
+            if r.get("joined") is not None and r.get("left") is not None: mins=f" — {max(0,round((r['left']-r['joined'])/60))} min"
+            elif r.get("joined") is not None: mins=" — still in meeting"
             out.append(f"• {r.get('name','Guest')}{mins}")
         return "\n".join(out)
     if task=="mytasks":
@@ -231,47 +231,41 @@ def agent_local(task,transcript,question="",user_name="",attendance=None):
         for it in _action_items(lines):
             blob=(it["owner"]+" "+it["task"]).lower()
             if first and (first in blob or it["owner"].lower()==me): mine.append(it)
-        if not mine: return f"My tasks:\n• Meeting mein {user_name or 'aap'} ke naam koi wazeh task assign nahi hua."
+        if not mine: return f"My tasks:\n• No clear task was assigned to {user_name or 'you'} in this meeting."
         return "My tasks:\n" + "\n".join(f"{i}. {it['task']}"+(f"  (Deadline: {it['when']})" if it["when"] else "") for i,it in enumerate(mine,1))
     if task=="action":
         items=_action_items(lines)
-        if not items: return "Action items:\n• Koi wazeh action item nahi mila. Jab koi kaam assign hoga (kis ne, kya, kab tak), main yahan likh dunga."
-        out=["Action items:"]
-        for i,it in enumerate(items,1):
-            out.append(f"{i}. {it['task']}")
-            out.append(f"   Owner: {it['owner']}  |  Said by: {it['saidBy']}"+(f"  |  Deadline: {it['when']}" if it["when"] else ""))
+        if not items: return "Action items:\n• No clear action items were found. When a task is assigned with an owner and a deadline, it will appear here."
+        out=["Action items:","Owner | Task | Deadline"]
+        for it in items: out.append(f"{it['owner']} | {it['task']} | {it['when'] or 'not mentioned'}")
         return "\n".join(out)
     if task=="explain":
         q=(question or "").lower(); words=[w for w in re.findall(r"\w+",q) if len(w)>3]
         hits=[t for t in texts if words and any(w in t.lower() for w in words)]
         recent=texts[-5:]
         chosen=hits[-5:] if hits else recent
-        return ("Is point ki wazahat:\n"
+        return ("Explanation of this point:\n"
                 +"\n".join(f"• {h}" for h in chosen)
-                +"\n\nSimple matlab: upar wali baat meeting ke isi hisse se li gayi hai. Agar koi lafz samajh na aye to woh lafz likh kar dobara pooch len, main usi line se samjha dunga.")
+                +"\n\nIn simple terms: the points above are taken directly from this part of the meeting. If any term is unclear, type that term and ask again, and I will explain it from the same discussion.")
     if task in ("summary","report"):
-        # key points: longest informative lines, de-duplicated, in meeting order
-        seen=set(); key=[]
+        topics=[]
         for l in lines:
-            norm=re.sub(r"\W+","",l["text"].lower())
-            if norm in seen or len(l["text"])<12: continue
-            seen.add(norm); key.append(f"{l['name']}: {l['text']}")
-        key=key[:12]
-        decisions=[t for t in texts if any(w in t.lower() for w in DECISION_WORDS)]
-        items=_action_items(lines)
-        summary=("Meeting Summary\n"+"="*28
-                 +f"\nParticipants: {', '.join(participants)}"
-                 +f"\nTotal lines recorded: {len(lines)} (speech + chat, all participants)"
-                 +"\n\nKey points:\n"+("\n".join(f"• {k}" for k in key) if key else "• (short meeting)")
-                 +"\n\nDecisions:\n"+("\n".join(f"• {d}" for d in decisions[:6]) if decisions else "• Koi final decision record nahi hua.")
-                 +"\n\nAction items:\n"+("\n".join(f"• [{it['owner']}] {it['task']}" for it in items) if items else "• Koi wazeh action item nahi mila."))
+            if len(l["text"])>=12 and l["text"] not in topics: topics.append(l["text"])
+        para=(f"This meeting was attended by {', '.join(participants)}. "
+              +(" ".join(topics[:4]) if topics else "The discussion was brief.")
+              +f" A total of {len(lines)} lines were recorded in the transcript.")
         if task=="summary":
             if question:
                 q=question.lower(); hits=[t for t in texts if any(w in t.lower() for w in q.split() if len(w)>3)]
-                if hits: return "Meeting mein is baray mein ye kaha gaya:\n" +"\n".join(f"• {h}" for h in hits[:6])+"\n\n"+summary
-            return summary
-        return ("CrossTalk Meeting Report\n"+"="*28+"\n"+summary.split("\n",2)[-1]
-                +"\n\nFull transcript (all participants):\n" +"\n".join(texts))
+                if hits: return "The meeting covered the following on this topic:\n" +"\n".join(f"• {h}" for h in hits[:6])
+            return "Summary:\n"+para
+        decisions=[t for t in texts if any(w in t.lower() for w in DECISION_WORDS)]
+        items=_action_items(lines)
+        return ("CrossTalk Meeting Report\n"+"="*28+f"\nParticipants: {', '.join(participants)}"
+                +"\n\nSummary:\n"+para
+                +"\n\nDecisions:\n"+("\n".join(f"• {d}" for d in decisions) if decisions else "• No final decisions were recorded.")
+                +"\n\nAction items:\n"+("\n".join(f"• Owner: {it['owner']} | Task: {it['task']} | Deadline: {it['when'] or 'not mentioned'}" for it in items) if items else "• No clear action items were found.")
+                +"\n\nFull transcript:\n"+"\n".join(texts))
     return agent_local("summary",transcript,question)
 
 # ---------- LLM brain (Groq, then Gemini on auth failure; rule-based fallback) ----------
@@ -284,15 +278,15 @@ def _env_key(name):
 def _agent_prompts(task,transcript,question,user_name="",attendance=None):
     lines=_clean_lines(transcript)[-80:]
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
-    style=("Reply in Roman Urdu mixed with common English technical terms (natural spoken style, Latin letters only) ""unless the user clearly wrote in another language/script, then match that. Never use Devanagari or Urdu script ""unless the user wrote in that script. Keep headings short and simple.")
+    style=("Always reply in clear, professional English, even if the user writes in Roman Urdu or another language. ""Use professional headings and formatting. Quote meeting lines exactly as spoken when needed, but write all explanations in English.")
     system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a meeting app. "
             "You can answer general knowledge questions AND questions about the live meeting using the shared transcript below. "
             "Never invent meeting facts that are not in the transcript; say clearly if something was not discussed. "
             "Be clear and useful. Answer directly and concisely (a short paragraph) unless the user asks for detail, a summary or a report. "+style)
     if task=="summary":
-        user="Summarize this meeting: main points, decisions, and anything important.\n\nTranscript:\n"+transcript_text
+        user="Write ONLY a Summary: one short paragraph (4-6 sentences) headed Summary:. Do NOT include key points, decisions or action items sections.\n\nTranscript:\n"+transcript_text
     elif task=="action":
-        user="Extract action items from this meeting as a numbered list. For each: task, owner, and deadline/date exactly as mentioned (today, tomorrow, kal, by Friday, a date). If no deadline was said, write Deadline: not mentioned. If none, say so.\n\nTranscript:\n"+transcript_text
+        user="Output ONLY Action items as a table with columns Owner | Task | Deadline, headed Action items:. No summary or decisions. Deadline exactly as mentioned or not mentioned. If none, say: No action items were found.\n\nTranscript:\n"+transcript_text
     elif task=="mytasks":
         user=f"List only tasks assigned to {user_name or 'the current user'} (by name or clearly to them), each with deadline if mentioned. If none, say clearly that no task was assigned to them.\n\nTranscript:\n"+transcript_text
     elif task=="attendance":
@@ -300,9 +294,9 @@ def _agent_prompts(task,transcript,question,user_name="",attendance=None):
     elif task=="pastqa":
         user=f"Answer this question about a PREVIOUS meeting using only its transcript below. If not discussed, say so.\nQuestion: {question}\n\nPast meeting transcript:\n"+transcript_text
     elif task=="keypoints":
-        user="Extract the key points of this meeting as short bullets. Only facts from the transcript.\n\nTranscript:\n"+transcript_text
+        user="Output ONLY Key points: 3-7 short bullets headed Key points:. No summary paragraph, no decisions, no action items.\n\nTranscript:\n"+transcript_text
     elif task=="decisions":
-        user="List every decision made in this meeting, who agreed, and any deadline. If none, say so clearly.\n\nTranscript:\n"+transcript_text
+        user="Output ONLY Decisions: numbered list of decisions actually agreed/finalised, headed Decisions only:. No summary, no key points, no tasks. If none, write exactly: No decisions were recorded.\n\nTranscript:\n"+transcript_text
     elif task=="topic":
         user="What is the current discussion topic? Answer in 2-3 lines using the latest part of the transcript.\n\nTranscript:\n"+transcript_text
     elif task=="report":
@@ -446,7 +440,7 @@ async def agent(req: Request, authorization: str = Header(default="")):
             try: attendance=json.loads(row.get("attendance") or "null")
             except Exception: attendance=None
         else:
-            return {"result":"Abhi koi purani meeting save nahi hai. Pehle ek meeting kar ke Leave karen, phir main us ke baray mein jawab dunga.","savedFileId":None,"brain":"builtin"}
+            return {"result":"No previous meeting has been saved yet. Please complete a meeting and leave it first, and I will be able to answer questions about it.","savedFileId":None,"brain":"builtin"}
     if shared:  # server copy has BOTH sides (speech+chat); merge any client-only lines
         ids={e.get("id") for e in shared}
         extra=[l for l in transcript if l.get("id") not in ids and (l.get("name"),l.get("text")) not in {(e.get("name"),e.get("text")) for e in shared}]
@@ -459,19 +453,39 @@ async def agent(req: Request, authorization: str = Header(default="")):
         result=None
     if not result:
         if task=="explain" and question and not _clean_lines(transcript):
-            result=("Abhi mera full AI brain connect nahi hai (backend key baqi hai), is liye general sawalon ke jawab abhi nahi de sakta. "
-                    "Meeting ke andar jo baat hogi, us ka summary, action items aur report main abhi bhi bana dunga.")
+            result=("The AI Agent is not fully connected yet, so general questions cannot be answered at the moment. "
+                    "I can still prepare the summary, action items and report from your meeting discussion.")
         else:
             result=agent_local(task,transcript,question,user["name"],attendance)
     saved=None
     if task in ("report","summary","action","keypoints","decisions"):
-        name=f"CrossTalk-{task}-{time.strftime('%Y%m%d-%H%M%S')}.txt"; path=UPLOADS/f"{user['id']}-{name}"
-        data=result.encode("utf-8")
-        try: path.write_bytes(data)
-        except Exception: pass
-        saved=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,source) VALUES(?,?,?,?,?,?,?,?,?)",
-                    (user["id"],name,str(path),len(data),time.time(),task,data,code_key or None,"AI Agent"),ret_id=True)
+        name=f"CrossTalk-{task}-{time.strftime('%Y%m%d-%H%M%S')}.txt"; data=result.encode("utf-8")
+        saved,_dup=insert_file(user["id"],name,data,task,code_key or None,None,"AI Agent")
     return {"result":result,"savedFileId":saved,"brain":brain}
+
+
+def _file_hash(data): return hashlib.sha256(data or b"").hexdigest()
+def insert_file(user_id,name,data,kind,meeting_code=None,meeting_id=None,source=None,note=None):
+    h=_file_hash(data)
+    rows=qexec("SELECT id,name,size,hash,meeting_code,meeting_id FROM files WHERE user_id=?",(user_id,))
+    for r in rows:
+        same_meeting=(norm_code(r.get("meeting_code") or "")==norm_code(meeting_code or "")) or (meeting_id and r.get("meeting_id")==meeting_id)
+        # agent/auto reports: same content+kind is a duplicate regardless of timestamped name
+        if r.get("hash")==h and r.get("size")==len(data) and (same_meeting or kind in ("summary","action","keypoints","decisions","report","auto-report")) and (r.get("name")==name or kind in ("summary","action","keypoints","decisions","report","auto-report")):
+            return r["id"],True
+    path=UPLOADS/f"{user_id}-{int(time.time()*1000)}-{re.sub(r'[^A-Za-z0-9._-]','_',name)}"
+    try: path.write_bytes(data)
+    except Exception: pass
+    fid=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,meeting_id,source,note,hash) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+        (user_id,name,str(path),len(data),time.time(),kind,data,norm_code(meeting_code) or None,meeting_id,source,(note or "")[:200] if note else None,h),ret_id=True)
+    return fid,False
+def dedupe_rows(rows):
+    seen=set(); out=[]
+    for r in rows:
+        k=(r.get("meeting_id"),norm_code(r.get("meeting_code") or ""),r.get("name"),r.get("size"),r.get("hash"))
+        if k in seen: continue
+        seen.add(k); out.append({kk:vv for kk,vv in r.items() if kk!="hash"})
+    return out
 
 # ---------- history & files ----------
 @app.post("/api/history")
@@ -498,11 +512,7 @@ async def save_history(req: Request, authorization: str = Header(default="")):
         text=agent_local("report",transcript,"",user["name"],attendance)
         if attendance: text+="\n\n"+agent_local("attendance",transcript,"",user["name"],attendance)
         data=text.encode("utf-8"); name=f"CrossTalk-auto-report-{time.strftime('%Y%m%d-%H%M%S')}.txt"
-        path=UPLOADS/f"{user['id']}-{name}"
-        try: path.write_bytes(data)
-        except Exception: pass
-        report_id=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,meeting_id,source) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (user["id"],name,str(path),len(data),time.time(),"auto-report",data,code_key or None,hid,"AI Agent"),ret_id=True)
+        report_id,_dup=insert_file(user["id"],name,data,"auto-report",code_key or None,hid,"AI Agent")
     return {"id":hid,"reportFileId":report_id}
 @app.get("/api/history")
 def history(authorization: str = Header(default="")):
@@ -513,8 +523,8 @@ def history(authorization: str = Header(default="")):
         att=[]
         try: att=json.loads(r.get("attendance") or "[]")
         except Exception: pass
-        frows=qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND (meeting_id=? OR (meeting_code=? AND meeting_code<>'')) ORDER BY created DESC",
-                    (user["id"],r["id"],norm_code(r["code"] or "")))
+        frows=dedupe_rows(qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note,hash FROM files WHERE user_id=? AND (meeting_id=? OR (meeting_code=? AND meeting_code<>'')) ORDER BY created DESC",
+                    (user["id"],r["id"],norm_code(r["code"] or ""))))
         out.append({"id":r["id"],"code":r["code"],"title":r["title"],"ended":r["ended"],"duration":r["duration"],
              "participants":json.loads(r["participants"] or "[]"),"transcript":json.loads(r["transcript"] or "[]"),
              "recorded":bool(r["recorded"]),"summary":r.get("summary") or "","attendance":att,"files":frows})
@@ -535,25 +545,20 @@ async def upload(file: UploadFile = File(...), meeting_code: str = Form(default=
         row=qexec("SELECT id,code FROM history WHERE id=? AND user_id=?",(meeting_id,user["id"]),one=True)
         if not row: return JSONResponse({"error":"Meeting not found."},404)
         mid=row["id"]; meeting_code=meeting_code or row["code"]
-    safe=re.sub(r"[^A-Za-z0-9._-]","_",file.filename or "file"); path=UPLOADS/f"{user['id']}-{int(time.time())}-{safe}"
-    try: path.write_bytes(data)
-    except Exception: pass
     kind="meeting-file" if (meeting_code or mid) else "upload"
-    fid=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,meeting_id,source,note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-              (user["id"],file.filename,str(path),len(data),time.time(),kind,data,
-               norm_code(meeting_code) or None,mid,source,(note or "")[:200]),ret_id=True)
+    fid,dup=insert_file(user["id"],file.filename,data,kind,meeting_code,mid,source,note)
     return {"id":fid,"name":file.filename,"size":len(data),"meeting_code":norm_code(meeting_code) or None,
-            "meeting_id":mid,"source":source,"note":(note or "")[:200]}
+            "meeting_id":mid,"source":source,"note":(note or "")[:200],"deduped":dup}
 @app.get("/api/meeting-files")
 def meeting_files(code: str = "", meeting_id: int = 0, authorization: str = Header(default="")):
     user=auth_user(authorization)
     if meeting_id:
-        return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND meeting_id=? ORDER BY created DESC",(user["id"],meeting_id))
-    return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND meeting_code=? ORDER BY created DESC",(user["id"],norm_code(code)))
+        return dedupe_rows(qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note,hash FROM files WHERE user_id=? AND meeting_id=? ORDER BY created DESC",(user["id"],meeting_id)))
+    return dedupe_rows(qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note,hash FROM files WHERE user_id=? AND meeting_code=? ORDER BY created DESC",(user["id"],norm_code(code))))
 @app.get("/api/files")
 def files(authorization: str = Header(default="")):
     user=auth_user(authorization)
-    return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],))
+    return dedupe_rows(qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note,hash FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],)))
 @app.get("/api/files/{fid}")
 def download(fid:int, authorization: str = Header(default="")):
     user=auth_user(authorization)
@@ -571,9 +576,12 @@ def del_file(fid:int, authorization: str = Header(default="")):
     user=auth_user(authorization)
     r=qexec("SELECT * FROM files WHERE id=? AND user_id=?",(fid,user["id"]),one=True)
     if r:
-        try: Path(r["path"]).unlink(missing_ok=True)
-        except Exception: pass
-        qexec("DELETE FROM files WHERE id=?",(fid,))
+        rows=qexec("SELECT id,path,name,size,hash,meeting_code,meeting_id FROM files WHERE user_id=?",(user["id"],))
+        for x in rows:
+            if x["id"]==fid or (r.get("hash") and x.get("hash")==r["hash"] and x.get("name")==r.get("name") and norm_code(x.get("meeting_code") or "")==norm_code(r.get("meeting_code") or "")):
+                try: Path(x["path"]).unlink(missing_ok=True)
+                except Exception: pass
+                qexec("DELETE FROM files WHERE id=?",(x["id"],))
     return {"ok":True}
 
 # ---------- meetings signalling ----------
