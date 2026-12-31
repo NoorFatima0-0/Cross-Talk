@@ -85,7 +85,7 @@ button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:f
  <div class="controls">
   <button id="btnMute" onclick="toggleMute()">🎤 Mute</button><button id="btnVideo" onclick="toggleVideo()">🎥 Video</button>
   <button onclick="openPanel('participants')">👥 Participants</button><button onclick="openPanel('chat')">💬 Chat</button>
-  <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnCap" class="on" onclick="toggleCaptions()">CC Captions</button>
+  <button id="btnHand" onclick="toggleHand()">✋ Raise Hand</button><button id="btnCap" class="on" onclick="toggleCaptions()">CC Captions</button><button id="btnTVoice" onclick="toggleTranslatedVoice()">🔊 Voice</button>
   <button id="btnRecord" onclick="toggleRecord()">● Record</button><button id="btnShare" onclick="toggleShare()">🖥 Share Screen</button><button onclick="invite()">🔗 Invite</button><button onclick="minimizeMeeting()">▭ Minimize</button>
   <button onclick="openPanel('transcript')">📝 Transcript</button><button onclick="openPanel('agent')">✨ AI Agent</button><button class="red" onclick="leave()">Leave</button>
  </div>
@@ -93,6 +93,9 @@ button{transition:.15s}button:hover{filter:brightness(1.07)}input:focus,select:f
 <div id="drawer" class="drawer hidden"></div><div id="modal" class="modal hidden"></div>
 <script>
 const $=id=>document.getElementById(id);
+const esc=t=>String(t??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let translatedVoiceOn=localStorage.getItem("ct_tvoice")!=="0"; // explicit toggle; agent itself never speaks unasked
+let lastSpokenText="",lastSpokenAt=0,icePromise=null;
 const LANGS=[["ur","Urdu"],["en","English"],["ja","Japanese"],["es","Spanish"],["ar","Arabic"],["hi","Hindi"],["fr","French"],["de","German"],["zh","Chinese"],["ko","Korean"],["tr","Turkish"],["fa","Persian"],["ru","Russian"],["it","Italian"],["pt","Portuguese"],["bn","Bengali"],["pa","Punjabi"],["ps","Pashto"],["la","Latin"]];
 let token=localStorage.getItem("ct_token")||"", user=JSON.parse(localStorage.getItem("ct_user")||"null");
 let ws=null,code="",isHost=false,clientId=Math.random().toString(36).slice(2,10),roster=[],localStream=null,pcs={},remoteStreams={};
@@ -108,7 +111,9 @@ $("hear").value=localStorage.getItem("ct_hear")||"ur";$("roomHear").value=$("hea
 function toast(t){let d=document.createElement("div");d.className="toast";d.textContent=t;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
 async function api(path,opt={}){opt.headers={...(opt.headers||{}),Authorization:"Bearer "+token};if(opt.body&&typeof opt.body==="object"&&!(opt.body instanceof FormData)){opt.headers["Content-Type"]="application/json";opt.body=JSON.stringify(opt.body)}
  let r;try{r=await fetch(path,opt)}catch(e){throw new Error("CrossTalk server is not online yet. Please open the hosted CrossTalk link, then try again.")}
- let d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||"Something went wrong. Please try again.");return d}
+ let d=await r.json().catch(()=>({}));
+ if(r.status===401&&token&&!path.startsWith("/api/auth/")){localStorage.removeItem("ct_token");localStorage.removeItem("ct_user")}
+ if(!r.ok)throw new Error(d.error||d.detail||"Something went wrong. Please try again.");return d}
 let authMode="login";
 function toggleAuthMode(){authMode=authMode==="login"?"signup":"login";$("loginErr").textContent="";
  $("nameRow").classList.toggle("hidden",authMode!=="signup");
@@ -123,7 +128,14 @@ async function signup(){if(!$("name").value.trim()){$("loginErr").textContent="P
  if(!$("email").value.trim()||$("password").value.length<6){$("loginErr").textContent="Please enter an email and a password of at least 6 characters.";return}
  try{let d=await api("/api/auth/signup",{method:"POST",body:{name:$("name").value.trim(),email:$("email").value.trim(),password:$("password").value}});enter(d)}catch(e){$("loginErr").textContent=e.message}}
 function enter(d){token=d.token;user=d.user;localStorage.setItem("ct_token",token);localStorage.setItem("ct_user",JSON.stringify(user));showApp()}
-function logout(){localStorage.removeItem("ct_token");localStorage.removeItem("ct_user");location.reload()}
+async function logout(){try{await api("/api/auth/logout",{method:"POST"})}catch(e){}
+ localStorage.removeItem("ct_token");localStorage.removeItem("ct_user");location.reload()}
+async function restoreSession(){if(!token||!user)return;
+ try{let d=await api("/api/auth/me");user=d.user;localStorage.setItem("ct_user",JSON.stringify(user));
+  if(d.settings?.hear){$("hear").value=d.settings.hear;$("roomHear").value=d.settings.hear;$("setHear").value=d.settings.hear}
+  if(d.tokenExpires&&d.tokenExpires-Date.now()/1000<7*24*3600){let r=await api("/api/auth/refresh",{method:"POST"});
+   token=r.token;localStorage.setItem("ct_token",token)}
+  showApp()}catch(e){localStorage.removeItem("ct_token");localStorage.removeItem("ct_user");token="";user=null}}
 function showApp(){$("loginView").classList.add("hidden");$("appView").classList.remove("hidden");$("who").textContent=user.name;
  let h=new Date().getHours();$("greeting").textContent=(h<12?"Good morning":h<17?"Good afternoon":"Good evening")+", "+user.name;
  $("setName").value=localStorage.getItem("ct_name")||user.name;captionsOn=localStorage.getItem("ct_cap")!=="0";
@@ -132,7 +144,9 @@ function showApp(){$("loginView").classList.add("hidden");$("appView").classList
 function showPage(p){for(const x of["home","recent","files","settings"])$("page-"+x).classList.toggle("hidden",x!==p);if(p==="recent")loadRecent();if(p==="files")loadFiles()}
 function saveSettings(){localStorage.setItem("ct_name",$("setName").value);localStorage.setItem("ct_hear",$("setHear").value);localStorage.setItem("ct_cap",$("setCaptions").checked?"1":"0");
  localStorage.setItem("ct_mic",$("setMic").checked?"1":"0");localStorage.setItem("ct_cam",$("setCam").checked?"1":"0");
- $("hear").value=$("setHear").value;$("saved").textContent="Saved ✓"}
+ $("hear").value=$("setHear").value;$("saved").textContent="Saved ✓";
+ api("/api/settings",{method:"PUT",body:{hear:$("setHear").value,name:$("setName").value,
+  captions:$("setCaptions").checked,mic:$("setMic").checked,cam:$("setCam").checked,translatedVoice:translatedVoiceOn}}).catch(()=>{})}
 $("setCaptions").checked=localStorage.getItem("ct_cap")!=="0";$("setMic").checked=localStorage.getItem("ct_mic")!=="0";$("setCam").checked=localStorage.getItem("ct_cam")==="1";
 
 function unlockVoice(){try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();audioCtx.resume()}catch(e){}try{speechSynthesis.resume()}catch(e){}}
@@ -159,7 +173,7 @@ async function startRoom(c,host){code=c;isHost=host;transcript=[];chatLog=[];sta
   // media arrived after peers were made (slow permission): add tracks + renegotiate
   if(localStream)for(let id in pcs){let pc=pcs[id];
    localStream.getTracks().forEach(t=>{if(!pc.getSenders().some(s=>s.track===t))tuneVideoSender(pc.addTrack(t,localStream))});
-   pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})).catch(()=>{})}});
+   offerTo(id)}});
  await Promise.race([mediaP,new Promise(r=>setTimeout(r,6000))]); // never let a stuck camera prompt block joining
  renderTiles();connectWS(host?"create":"join");
  if(!host)showModal(`<h3>Waiting room</h3><p>Waiting for the host to let you in...</p><button class="ghost" onclick="leave()">Cancel</button>`);
@@ -172,7 +186,7 @@ function connectWS(kind){let proto=location.protocol==="https:"?"wss":"ws";ws=ne
   let m;try{m=JSON.parse(e.data)}catch(err){return}
   if(m.type==="not_found"){showModal(`<h3>Meeting not found</h3><p>${m.message}</p><button class="blue" onclick="closeModal();leave(true)">OK</button>`)}
   if(m.type==="waiting"){/* modal already */}
-  if(m.type==="join_request"&&isHost){showModal(`<h3>${m.name} wants to join</h3><p>Hears in: ${m.hear}</p><div class="row"><button class="blue" onclick="admit('${m.id}')">Accept</button><button class="ghost" onclick="decline('${m.id}')">Decline</button></div>`)}
+  if(m.type==="join_request"&&isHost){showModal(`<h3>${esc(m.name)} wants to join</h3><p>Hears in: ${esc(m.hear)}</p><div class="row"><button class="blue" onclick="admit('${m.id}')">Accept</button><button class="ghost" onclick="decline('${m.id}')">Decline</button></div>`)}
   if(m.type==="admitted"){closeModal();roster=m.roster||[];admittedFlag=true;
    if(Array.isArray(m.transcript))m.transcript.forEach(addTranscriptEntry);
    ws.send(JSON.stringify({type:"admitted_ack"}));renderTiles();syncPeers();toast("Connected — code "+code);
@@ -196,12 +210,12 @@ function sendWS(o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o));
  else if(inRoom&&!leaving&&["line","chat","hand","mute_state","hear"].includes(o.type))wsQueue.push(o)}
 function addTranscriptEntry(e){if(!e||!e.text)return;if(e.id&&transcript.some(t=>t.id===e.id))return;
  let tmp=transcript.findIndex(t=>t.temp&&t.name===e.name&&t.text===e.text);
- if(tmp>=0)transcript[tmp]={id:e.id,name:e.name,text:e.text,kind:e.kind};
- else transcript.push({id:e.id,name:e.name,text:e.text,kind:e.kind});
+ if(tmp>=0)transcript[tmp]={id:e.id,name:e.name,text:e.text,kind:e.kind,ts:e.ts};
+ else transcript.push({id:e.id,name:e.name,text:e.text,kind:e.kind,ts:e.ts});
  renderTranscript()}
 function addOwnTranscript(text,kind){transcript.push({name:user.name,text,kind,temp:true});renderTranscript()}
 function renderTranscript(){let box=$("transcriptBox");if(!box)return;
- box.innerHTML=transcript.length?transcript.map(t=>`<div class="tline"><b>${t.name}</b> <small>${t.kind==="chat"?"chat":"speech"}</small><br>${t.text}</div>`).join(""):'<p class="muted">Transcript will appear here live as people speak.</p>';
+ box.innerHTML=transcript.length?transcript.map(t=>`<div class="tline"><b>${esc(t.name)}</b> <small>${t.ts?new Date(t.ts*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"}):""} • ${t.kind==="chat"?"chat":"speech"}</small><br>${esc(t.text)}</div>`).join(""):'<p class="muted">Transcript will appear here live as people speak.</p>';
  box.scrollTop=box.scrollHeight}
 function layoutStage(n){let st=$("stage");if(!st)return;let w=st.clientWidth||innerWidth,h=st.clientHeight||innerHeight;
  let cols=1,best=1e9;for(let c=1;c<=n;c++){let r=Math.ceil(n/c),empty=c*r-n;
@@ -221,10 +235,13 @@ function tuneVideoSender(sender){if(!sender||sender.track?.kind!=="video")return
 function renderTiles(){let people=roster.length?roster:[{id:clientId,name:user.name,host:isHost,muted}];
  if(!people.some(p=>p.id===clientId))people=[{id:clientId,name:user.name,host:isHost,muted},...people];
  $("stage").dataset.n=people.length;
- $("stage").innerHTML=people.map(p=>`<div class="tile" id="tile-${p.id}">${p.id===clientId&&(sharing||(localStream&&camOn))?`<video autoplay muted playsinline id="localVideo"></video>`:remoteStreams[p.id]?`<video autoplay playsinline id="v-${p.id}"></video>`:`<div class="avatar">${(p.name||"?")[0].toUpperCase()}</div>`}
- <span class="tname">${p.name}${p.id===clientId?" (You)":""}${p.host?" • Host":""} ${p.muted?"🔇":""} ${p.hand?"✋":""}</span></div>`).join("");
- if($("localVideo")){let lv=$("localVideo");lv.srcObject=sharing&&screenStream?screenStream:localStream;lv.classList.toggle("sharing",sharing)}
- for(let id in remoteStreams){let v=$("v-"+id);if(v)v.srcObject=remoteStreams[id]}layoutStage(people.length)}
+ $("stage").innerHTML=people.map(p=>{let rs=remoteStreams[p.id];
+  let hasVideo=rs&&rs.getVideoTracks().some(t=>t.readyState==="live"&&!t.muted);
+  return `<div class="tile" id="tile-${p.id}">${p.id===clientId&&(sharing||(localStream&&camOn))?`<video autoplay muted playsinline id="localVideo"></video>`:rs?`<video autoplay playsinline id="v-${p.id}" style="${hasVideo?"":"opacity:0;position:absolute"}"></video>${hasVideo?"":`<div class="avatar">${esc((p.name||"?")[0].toUpperCase())}</div>`}`:`<div class="avatar">${esc((p.name||"?")[0].toUpperCase())}</div>`}
+ <span class="tname">${esc(p.name)}${p.id===clientId?" (You)":""}${p.host?" • Host":""} ${p.muted?"🔇":""} ${p.hand?"✋":""}</span></div>`}).join("");
+ if($("localVideo")){let lv=$("localVideo");lv.srcObject=sharing&&screenStream?screenStream:localStream;lv.classList.toggle("sharing",sharing);lv.play().catch(()=>{})}
+ for(let id in remoteStreams){let v=$("v-"+id);if(v&&v.srcObject!==remoteStreams[id]){v.srcObject=remoteStreams[id];v.play().catch(()=>{})}}
+ layoutStage(people.length)}
 let speakMonitors={};
 function monitorSpeaking(stream,id){if(!stream||speakMonitors[id])return;try{
  let ctx=audioCtx||(audioCtx=new (window.AudioContext||window.webkitAudioContext)());
@@ -234,23 +251,49 @@ function monitorSpeaking(stream,id){if(!stream||speakMonitors[id])return;try{
   let sum=0;for(let i=0;i<data.length;i++){let v=(data[i]-128)/128;sum+=v*v}
   let tile=$("tile-"+id);if(tile)tile.classList.toggle("speaking",Math.sqrt(sum/data.length)>0.035);
   setTimeout(()=>requestAnimationFrame(tick),120)})()}catch(e){}}
-function syncPeers(){for(const p of roster){if(p.id!==clientId&&!pcs[p.id])makePeer(p.id,clientId<p.id)}}
-function makePeer(id,offerer){let pc=new RTCPeerConnection({iceServers:[{urls:"stun:stun.l.google.com:19302"}]});pcs[id]=pc;
+async function iceServers(){if(!icePromise)icePromise=api("/api/ice").then(d=>d.iceServers)
+ .catch(()=>[{urls:"stun:stun.l.google.com:19302"},{urls:"stun:stun1.l.google.com:19302"}]);return icePromise}
+function syncPeers(){let ids=new Set(roster.map(p=>p.id));
+ for(const id in pcs)if(!ids.has(id)){try{pcs[id].close()}catch(e){}delete pcs[id];delete remoteStreams[id]}
+ for(const p of roster){if(p.id!==clientId&&!pcs[p.id])makePeer(p.id,clientId<p.id)}}
+async function offerTo(id,restart){let pc=pcs[id];if(!pc||pc.signalingState!=="stable")return;
+ try{let o=await pc.createOffer(restart?{iceRestart:true}:undefined);await pc.setLocalDescription(o);
+  sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}catch(e){}}
+async function makePeer(id,offerer){if(pcs[id])return pcs[id];
+ let pc=new RTCPeerConnection({iceServers:await iceServers()});pcs[id]=pc;pc._iceQ=[];pc._offerer=offerer;
  localStream?.getTracks().forEach(t=>tuneVideoSender(pc.addTrack(t,localStream)));
  pc.onicecandidate=e=>{if(e.candidate)sendWS({type:"signal",to:id,data:{ice:e.candidate}})};
- pc.ontrack=e=>{remoteStreams[id]=e.streams[0];renderTiles();monitorSpeaking(e.streams[0],id)};
- if(offerer)pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}}));}
-async function handleSignal(m){let id=m.from;if(!pcs[id])makePeer(id,false);let pc=pcs[id];
- if(m.data.sdp){await pc.setRemoteDescription(m.data.sdp);if(m.data.sdp.type==="offer"){let a=await pc.createAnswer();await pc.setLocalDescription(a);sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}}
- if(m.data.ice)try{await pc.addIceCandidate(m.data.ice)}catch(e){}}
+ pc.ontrack=e=>{ // audio and video arrive as separate tracks: merge into ONE persistent stream
+  let st=remoteStreams[id]||(remoteStreams[id]=new MediaStream());
+  if(!st.getTracks().some(t=>t.id===e.track.id))st.addTrack(e.track);
+  e.track.onunmute=()=>renderTiles();e.track.onended=()=>renderTiles();
+  renderTiles();monitorSpeaking(st,id)};
+ pc.onconnectionstatechange=()=>{let st=pc.connectionState;
+  if((st==="disconnected"||st==="failed")&&inRoom&&!leaving)
+   setTimeout(()=>{if(pcs[id]===pc&&pc.connectionState!=="connected")offerTo(id,true)},1500)};
+ pc.onnegotiationneeded=()=>{if(pc._offerer)offerTo(id)};
+ if(offerer)offerTo(id);return pc}
+async function handleSignal(m){let id=m.from;let pc=pcs[id]||await makePeer(id,false);if(!pc)return;
+ try{
+  if(m.data.sdp){let desc=m.data.sdp;
+   if(desc.type==="offer"&&pc.signalingState!=="stable"){ // glare: lower id is polite, rolls back
+    if(clientId>id)return; await pc.setLocalDescription({type:"rollback"})}
+   await pc.setRemoteDescription(desc);
+   for(let c of pc._iceQ.splice(0))try{await pc.addIceCandidate(c)}catch(e){}
+   if(desc.type==="offer"){let a=await pc.createAnswer();await pc.setLocalDescription(a);
+    sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}}
+  if(m.data.ice){if(pc.remoteDescription)await pc.addIceCandidate(m.data.ice);else pc._iceQ.push(m.data.ice)}
+ }catch(e){}}
 function updateButtons(){$("btnMute").textContent=muted?"🔇 Unmute":"🎤 Mute";$("btnVideo").textContent=camOn?"🎥 Stop Video":"🎥 Start Video";
- $("btnHand").textContent=hand?"✋ Lower Hand":"✋ Raise Hand";$("btnCap").classList.toggle("on",captionsOn)}
+ $("btnHand").textContent=hand?"✋ Lower Hand":"✋ Raise Hand";$("btnCap").classList.toggle("on",captionsOn);
+ let tv=$("btnTVoice");if(tv){tv.textContent=translatedVoiceOn?"🔊 Voice On":"🔇 Voice Off";tv.classList.toggle("on",translatedVoiceOn)}}
 function toggleMute(){unlockVoice();if(!localStream){toast("Microphone is off.");return}muted=!muted;localStream.getAudioTracks().forEach(t=>t.enabled=!muted);sendWS({type:"mute_state",muted});updateButtons();renderTiles();
  if(muted)stopRecognition();else if(admittedFlag)startRecognition();setListenState()}
 async function toggleVideo(){if(!localStream){await getMedia();if(!localStream)return}
  let vt=localStream.getVideoTracks()[0];
  if(!vt){try{let s=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920,min:640},height:{ideal:1080,min:360},frameRate:{ideal:30,max:30},aspectRatio:{ideal:16/9},facingMode:"user"}}).catch(()=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}}}));vt=s.getVideoTracks()[0];cameraTrack=vt;localStream.addTrack(vt);
-   for(let id in pcs)tuneVideoSender(pcs[id].addTrack(vt,localStream));}catch(e){toast("Camera is off.");return}}
+   for(let id in pcs){tuneVideoSender(pcs[id].addTrack(vt,localStream));offerTo(id)} // renegotiate so peers SEE the camera
+   }catch(e){toast("Camera is off.");return}}
  camOn=!camOn;vt.enabled=camOn;updateButtons();renderTiles()}
 function toggleHand(){hand=!hand;sendWS({type:"hand",hand});updateButtons()}
 function toggleCaptions(){captionsOn=!captionsOn;if(!captionsOn)$("caption").textContent="";updateButtons()}
@@ -270,6 +313,9 @@ function openPanel(kind){let d=$("drawer");d.classList.remove("hidden");
  if(kind==="agent")d.innerHTML=`<button class="ghost" onclick="closeDrawer()">Close</button><h3>AI Agent <span class="dot"></span> Ready</h3>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('summary','drawerOut')">Summarize</button>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('action','drawerOut')">Action items</button>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('keypoints','drawerOut')">Key points</button>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('decisions','drawerOut')">Decisions</button>
+  <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('topic','drawerOut')">Current topic</button>
   <button class="ghost" style="width:100%;margin:6px 0" onclick="agentTask('report','drawerOut')">Make report</button>
   <textarea id="drawerQ" rows="3" placeholder="Ask anything — meeting or general question..."></textarea>
   <button class="blue" style="width:100%;margin:6px 0" onclick="agentTask('explain','drawerOut')">Explain / Ask</button>
@@ -280,7 +326,7 @@ function sendChat(){let t=$("chatInput").value.trim();if(!t)return;$("chatInput"
  let m={type:"chat",text:t,name:user.name,from:clientId};chatLog.push(m);addOwnTranscript(t,"chat");showChatLine(m);sendWS(m)}
 async function showChatLine(m){let box=$("chatBox");if(!box)return;let div=document.createElement("div");div.className="listrow";
  let text=m.text;if(m.from!==clientId){try{let d=await translateCached(m.text,$("roomHear").value);text=d.translated}catch(e){}}
- div.innerHTML=`<span><b>${m.name}:</b> ${text}${text!==m.text?`<br><small class="muted">Original: ${m.text}</small>`:""}</span>`;box.appendChild(div)}
+ div.innerHTML=`<span><b>${esc(m.name)}:</b> ${esc(text)}${text!==m.text?`<br><small class="muted">Original: ${esc(m.text)}</small>`:""}</span>`;box.appendChild(div)}
 function chunkCut(t){ // safe early cut: clause punctuation, or a long run of words/chars
  let m=t.match(/^.{4,}?[。！？]/)||t.match(/^.{6,}?[.!?;؛،,](\s|$)/);if(m)return m[0].length;
  let words=t.split(/\s+/);if(words.length>=6)return words.slice(0,6).join(" ").length+1;
@@ -304,6 +350,8 @@ function startRecognition(){let SR=window.SpeechRecognition||window.webkitSpeech
  recognition.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++){let t=e.results[i][0].transcript.trim();if(!t||muted)continue;
    if(captionsOn)$("caption").textContent="You: "+t; // own-speech caption preview: proof the mic hears you
    if(e.results[i].isFinal){
+     if(Date.now()-lastSpokenAt<8000&&lastSpokenText&&
+        t.toLowerCase().replace(/\W/g,"").includes(lastSpokenText.toLowerCase().replace(/\W/g,"").slice(0,24)))continue;
      let rest=t.slice(Math.min(sentPrefix.length,t.length)).trim();
      addOwnTranscript(t,"speech");
      sendWS({type:"line",text:rest||t,full:t,final:true,uid});
@@ -337,8 +385,12 @@ function receiveLine(m){if(!m.text)return;let seq=++lastCaptionSeq;let target=$(
  if(captionsOn)$("caption").textContent=m.name+": "+m.text; // immediate: never wait for translation
  translateCached(m.text,target).then(d=>{ // parallel: next lines do not wait for this one
   if(seq>=shownCaptionSeq){shownCaptionSeq=seq;if(captionsOn)$("caption").textContent=m.name+": "+d.translated}
-  if(!m.interim)speakFresh(d.spoken||d.translated,target,seq); // voice: natural script; caption above: Roman Urdu mix
- }).catch(()=>{if(!m.interim)speakFresh(m.text,target,seq)})}
+  if(!m.interim&&translatedVoiceOn)speakFresh(d.spoken||d.translated,target,seq);
+ }).catch(()=>{if(!m.interim&&translatedVoiceOn)speakFresh(m.text,target,seq)})}
+function toggleTranslatedVoice(){translatedVoiceOn=!translatedVoiceOn;
+ localStorage.setItem("ct_tvoice",translatedVoiceOn?"1":"0");
+ if(!translatedVoiceOn){voicePending=null;stopCurrentVoice()}
+ updateButtons();toast(translatedVoiceOn?"Translated voice on":"Translated voice off — captions only")}
 function speakFresh(text,lang,seq){if(seq<lastVoiceSeq)return; // stale translation finished late: skip its voice
  lastVoiceSeq=seq;
  let job={id:++voiceJob,text,lang,seq,at:Date.now()};
@@ -347,7 +399,8 @@ function speakFresh(text,lang,seq){if(seq<lastVoiceSeq)return; // stale translat
  if(Date.now()-voiceStartedAt>4500)stopCurrentVoice()} // lag bound: cut long stale voice for the new line
 function stopCurrentVoice(){try{voiceAudio&&voiceAudio.pause()}catch(e){}try{speechSynthesis.cancel()}catch(e){}
  if(voiceFinish)voiceFinish()}
-function playVoiceJob(job){if(!inRoom||leaving)return;voiceBusy=true;voiceStartedAt=Date.now();
+function playVoiceJob(job){if(!inRoom||leaving||!translatedVoiceOn)return;voiceBusy=true;voiceStartedAt=Date.now();
+ lastSpokenText=job.text;lastSpokenAt=Date.now();
  let parts=(job.text.match(/[^.!?。！？]+[.!?。！？]?/g)||[job.text]).map(p=>p.trim()).filter(Boolean);
  let pieces=[];for(let part of parts){while(part.length>180){let cut=part.lastIndexOf(" ",180);if(cut<60)cut=180;
    pieces.push(part.slice(0,cut));part=part.slice(cut).trim()}if(part)pieces.push(part)}
@@ -375,7 +428,7 @@ async function playSpeak(text,lang,job){ // NO ducking: original audio volume is
 async function replaceVideoTrack(track){for(let id in pcs){let pc=pcs[id];let sender=pc.getSenders().find(x=>x.track&&x.track.kind==="video");
   if(sender&&track){try{await sender.replaceTrack(track);tuneVideoSender(sender)}catch(e){}}
   else if(track&&localStream){try{tuneVideoSender(pc.addTrack(track,localStream));
-    let o=await pc.createOffer();await pc.setLocalDescription(o);sendWS({type:"signal",to:id,data:{sdp:pc.localDescription}})}catch(e){}}}}
+    await offerTo(id)}catch(e){}}}}
 async function toggleShare(){unlockVoice();if(sharing){stopShare();return}
  if(!navigator.mediaDevices?.getDisplayMedia){toast("Screen share is not supported on this device.");return}
  try{screenStream=await navigator.mediaDevices.getDisplayMedia({video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:30}},audio:false});
@@ -410,7 +463,8 @@ function toggleRecord(){if(recorder&&recorder.state==="recording"){recorder.stop
    let fd=new FormData();fd.append("file",blob,"CrossTalk-recording-"+code+".webm");
    try{await api("/api/files",{method:"POST",body:fd});toast("Recording saved to Files ✓")}catch(e){toast("Recording could not be saved.")}};
  recorder.start();$("btnRecord").textContent="■ Stop Recording";toast("Recording...")}
-async function leave(silent){leaving=true;inRoom=false;admittedFlag=false;stopRecognition();if(sharing)await stopShare();
+async function leave(silent){leaving=true;inRoom=false;admittedFlag=false;stopRecognition();
+ voicePending=null;stopCurrentVoice();if(sharing)await stopShare();
  try{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:"leave"}))}catch(e){}
  if(transcript.length||isHost){try{await api("/api/history",{method:"POST",body:{code,title:"Meeting "+code,duration:Math.round((Date.now()-started)/1000),
    participants:roster.map(p=>p.name),transcript,recorded}})}catch(e){}}
@@ -448,5 +502,5 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"){closeModal();closeD
  if(id==="chatInput"){e.preventDefault();sendChat()}
  if((id==="agentQ"||id==="drawerQ")&&!e.shiftKey){e.preventDefault();
   if(document.activeElement.value.trim())agentTask("explain",id==="drawerQ"?"drawerOut":"agentOut")}});
-if(token&&user)showApp();
+restoreSession();
 </script></body></html>

@@ -10,18 +10,51 @@ UPLOADS = DATA / "uploads"; UPLOADS.mkdir(exist_ok=True)
 DB = DATA / "crosstalk.db"
 app = FastAPI(title="CrossTalk")
 
+DATABASE_URL=os.environ.get("DATABASE_URL","").strip()
+IS_PG=DATABASE_URL.startswith(("postgres://","postgresql://"))
 def db():
+    if IS_PG:
+        import psycopg
+        from psycopg.rows import dict_row
+        return psycopg.connect(DATABASE_URL.replace("postgres://","postgresql://",1),row_factory=dict_row)
     c = sqlite3.connect(DB); c.row_factory = sqlite3.Row; return c
-
+def _sql(q): return q.replace("?","%s") if IS_PG else q
+def qexec(q,params=(),one=False,ret_id=False):
+    """Run one statement on Postgres or SQLite; returns dict row(s) or new id."""
+    c=db()
+    try:
+        cur=c.cursor()
+        if ret_id and IS_PG: q=q.rstrip().rstrip(";")+" RETURNING id"
+        cur.execute(_sql(q),params)
+        if ret_id:
+            rid=cur.fetchone()["id"] if IS_PG else cur.lastrowid
+            c.commit(); return rid
+        rows=cur.fetchall() if cur.description else []
+        c.commit()
+        rows=[dict(r) for r in rows]
+        return (rows[0] if rows else None) if one else rows
+    finally: c.close()
 def init():
-    c = db()
-    c.executescript("""
-    CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE,name TEXT,pass TEXT);
-    CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY,user_id INTEGER);
-    CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,user_id INTEGER,code TEXT,title TEXT,ended REAL,duration INTEGER,participants TEXT,transcript TEXT,recorded INTEGER DEFAULT 0);
-    CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,user_id INTEGER,name TEXT,path TEXT,size INTEGER,created REAL,kind TEXT);
-    """)
-    c.commit(); c.close()
+    pk="SERIAL PRIMARY KEY" if IS_PG else "INTEGER PRIMARY KEY"
+    blob="BYTEA" if IS_PG else "BLOB"
+    stmts=[
+     f"CREATE TABLE IF NOT EXISTS users(id {pk},email TEXT UNIQUE,name TEXT,pass TEXT,settings TEXT,created REAL)",
+     "CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY,user_id INTEGER,created REAL,expires REAL)",
+     f"CREATE TABLE IF NOT EXISTS history(id {pk},user_id INTEGER,code TEXT,title TEXT,ended REAL,duration INTEGER,participants TEXT,transcript TEXT,recorded INTEGER DEFAULT 0,summary TEXT)",
+     f"CREATE TABLE IF NOT EXISTS files(id {pk},user_id INTEGER,name TEXT,path TEXT,size INTEGER,created REAL,kind TEXT,content {blob})",
+    ]
+    c=db()
+    try:
+        cur=c.cursor()
+        for st in stmts: cur.execute(st)
+        # migrations for existing SQLite/Postgres tables
+        for table,col,typ in [("users","settings","TEXT"),("users","created","REAL"),
+                              ("tokens","created","REAL"),("tokens","expires","REAL"),
+                              ("history","summary","TEXT"),("files","content",blob)]:
+            try: cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            except Exception: c.rollback() if IS_PG else None
+        c.commit()
+    finally: c.close()
 
 def hashpw(p, salt=None):
     salt = salt or secrets.token_hex(8)
@@ -32,34 +65,84 @@ def checkpw(p, stored):
     except Exception: return False
 init()
 
+TOKEN_TTL=30*24*3600
+def _issue_token(uid):
+    tok=secrets.token_urlsafe(32); now=time.time()
+    qexec("INSERT INTO tokens(token,user_id,created,expires) VALUES(?,?,?,?)",(tok,uid,now,now+TOKEN_TTL))
+    return tok
 def auth_user(authorization=""):
     tok = authorization.replace("Bearer ","").strip()
-    c = db(); r = c.execute("SELECT u.* FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?", (tok,)).fetchone(); c.close()
+    if not tok: raise HTTPException(401, "Please log in again.")
+    r=qexec("SELECT u.*,t.expires AS token_expires FROM tokens t JOIN users u ON u.id=t.user_id WHERE t.token=?",(tok,),one=True)
     if not r: raise HTTPException(401, "Please log in again.")
-    return dict(r)
+    if r.get("token_expires") and r["token_expires"]<time.time():
+        qexec("DELETE FROM tokens WHERE token=?",(tok,)); raise HTTPException(401,"Session expired. Please log in again.")
+    return r
 
 @app.get("/api/health")
-def health(): return {"ok": True, "app": "CrossTalk", "time": time.time()}
+def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
+    "database":"postgres" if IS_PG else "sqlite",
+    "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),
+    "version":"final-audit-1"}
+@app.get("/api/ice")
+def ice_config():
+    servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
+    urls=[u.strip() for u in os.environ.get("TURN_URLS","").split(",") if u.strip()]
+    if urls and os.environ.get("TURN_USERNAME") and os.environ.get("TURN_CREDENTIAL"):
+        servers.append({"urls":urls,"username":os.environ["TURN_USERNAME"],"credential":os.environ["TURN_CREDENTIAL"]})
+    return {"iceServers":servers,"turn":bool(urls)}
 
 @app.post("/api/auth/signup")
 async def signup(req: Request):
     b = await req.json(); email=(b.get("email") or "").strip().lower(); name=(b.get("name") or "").strip(); pw=b.get("password") or ""
     if not name: return JSONResponse({"error":"Please enter your name."},400)
-    if "@" not in email: return JSONResponse({"error":"Please enter a valid email address."},400)
+    if "@" not in email or "." not in email.split("@")[-1]: return JSONResponse({"error":"Please enter a valid email address."},400)
     if len(pw)<6: return JSONResponse({"error":"Password must be at least 6 characters."},400)
-    c=db()
-    try: cur=c.execute("INSERT INTO users(email,name,pass) VALUES(?,?,?)",(email,name,hashpw(pw))); c.commit(); uid=cur.lastrowid
-    except sqlite3.IntegrityError: return JSONResponse({"error":"Account already exists. Please log in."},400)
-    tok=secrets.token_urlsafe(32); c.execute("INSERT INTO tokens VALUES(?,?)",(tok,uid)); c.commit(); c.close()
-    return {"token":tok,"user":{"id":uid,"name":name,"email":email}}
+    if qexec("SELECT id FROM users WHERE email=?",(email,),one=True):
+        return JSONResponse({"error":"Account already exists. Please log in."},400)
+    try: uid=qexec("INSERT INTO users(email,name,pass,settings,created) VALUES(?,?,?,?,?)",(email,name,hashpw(pw),"{}",time.time()),ret_id=True)
+    except Exception: return JSONResponse({"error":"Account already exists. Please log in."},400)
+    return {"token":_issue_token(uid),"user":{"id":uid,"name":name,"email":email}}
 
 @app.post("/api/auth/login")
 async def login(req: Request):
     b=await req.json(); email=(b.get("email") or "").strip().lower(); pw=b.get("password") or ""
-    c=db(); r=c.execute("SELECT * FROM users WHERE email=?",(email,)).fetchone()
+    r=qexec("SELECT * FROM users WHERE email=?",(email,),one=True)
     if not r or not checkpw(pw,r["pass"]): return JSONResponse({"error":"Email or password is incorrect."},401)
-    tok=secrets.token_urlsafe(32); c.execute("INSERT INTO tokens VALUES(?,?)",(tok,r["id"])); c.commit(); c.close()
-    return {"token":tok,"user":{"id":r["id"],"name":r["name"],"email":email}}
+    return {"token":_issue_token(r["id"]),"user":{"id":r["id"],"name":r["name"],"email":email}}
+
+@app.get("/api/auth/me")
+def me(authorization: str = Header(default="")):
+    u=auth_user(authorization)
+    try: settings=json.loads(u.get("settings") or "{}")
+    except Exception: settings={}
+    return {"user":{"id":u["id"],"name":u["name"],"email":u["email"]},"settings":settings,
+            "tokenExpires":u.get("token_expires")}
+
+@app.post("/api/auth/refresh")
+def refresh(authorization: str = Header(default="")):
+    u=auth_user(authorization); old=authorization.replace("Bearer ","").strip()
+    tok=_issue_token(u["id"]); qexec("DELETE FROM tokens WHERE token=?",(old,))
+    return {"token":tok,"user":{"id":u["id"],"name":u["name"],"email":u["email"]}}
+
+@app.post("/api/auth/logout")
+def logout(authorization: str = Header(default="")):
+    tok=authorization.replace("Bearer ","").strip()
+    if tok: qexec("DELETE FROM tokens WHERE token=?",(tok,))
+    return {"ok":True}
+
+@app.get("/api/settings")
+def get_settings(authorization: str = Header(default="")):
+    u=auth_user(authorization)
+    try: return json.loads(u.get("settings") or "{}")
+    except Exception: return {}
+
+@app.put("/api/settings")
+async def put_settings(req: Request, authorization: str = Header(default="")):
+    u=auth_user(authorization); b=await req.json()
+    keep={k:b.get(k) for k in ("hear","name","captions","mic","cam","translatedVoice") if k in b}
+    qexec("UPDATE users SET settings=? WHERE id=?",(json.dumps(keep),u["id"]))
+    return keep
 
 # ---------- translation (backend only; optional owner key via env, keyless fallback) ----------
 LANGS={"ur":"Urdu","en":"English","ja":"Japanese","es":"Spanish","ar":"Arabic","hi":"Hindi","fr":"French","de":"German","zh":"Chinese","ko":"Korean","tr":"Turkish","fa":"Persian","ru":"Russian","it":"Italian","pt":"Portuguese","bn":"Bengali","pa":"Punjabi","ps":"Pashto","la":"Latin"}
@@ -286,7 +369,7 @@ async def tts(req: Request):
 
 # ---------- AI Agent (performs work from transcript; optional LLM key in env) ----------
 ACTION_WORDS=["will","must","need","please","send","prepare","finish","complete","deadline","tomorrow","karna","bhejna","tayyar","debe","deben","enviar","preparar","يجب","أرسل","حضّر","する","送る","準備"]
-DECISION_WORDS=["decided","agreed","final","confirm","approved","done","theek hai","manzoor","決定","同意","acordado","decidido","اتفقنا","قررنا"]
+DECISION_WORDS=["decided","agreed","final","confirm","approved","manzoor","決定","同意","acordado","decidido","اتفقنا","قررنا"]
 def _clean_lines(transcript):
     lines=[]; seen=set()
     for l in transcript or []:
@@ -318,6 +401,19 @@ def agent_local(task,transcript,question=""):
     texts=[f"{l['name']}: {l['text']}" for l in lines]
     if not lines: return "Abhi meeting mein koi baat record nahi hui. Pehle kuch bolen ya chat karen, phir main summary bana dunga."
     participants=sorted(set(l["name"] for l in lines))
+    if task in ("keypoints","decisions","topic"):
+        if task=="topic":
+            recent=[l["text"] for l in lines[-6:]]
+            return "Abhi ki discussion ka topic:\n" + "\n".join(f"• {t}" for t in recent)
+        if task=="decisions":
+            dec=[t for t in texts if any(w in t.lower() for w in DECISION_WORDS)]
+            return "Decisions:\n"+("\n".join(f"• {d}" for d in dec) if dec else "• Abhi koi final decision record nahi hua.")
+        seen=set(); key=[]
+        for l in lines:
+            norm=re.sub(r"\W+","",l["text"].lower())
+            if norm in seen or len(l["text"])<12: continue
+            seen.add(norm); key.append(f"{l['name']}: {l['text']}")
+        return "Key points:\n"+("\n".join(f"• {k}" for k in key[:12]) if key else "• (short meeting)")
     if task=="action":
         items=_action_items(lines)
         if not items: return "Action items:\n• Koi wazeh action item nahi mila. Jab koi kaam assign hoga (kis ne, kya, kab tak), main yahan likh dunga."
@@ -380,6 +476,12 @@ def _agent_prompts(task,transcript,question,hear):
         user="Summarize this meeting: main points, decisions, and anything important.\n\nTranscript:\n"+transcript_text
     elif task=="action":
         user="Extract action items from this meeting as a numbered list with owner and deadline if mentioned. If none, say so.\n\nTranscript:\n"+transcript_text
+    elif task=="keypoints":
+        user="Extract the key points of this meeting as short bullets. Only facts from the transcript.\n\nTranscript:\n"+transcript_text
+    elif task=="decisions":
+        user="List every decision made in this meeting, who agreed, and any deadline. If none, say so clearly.\n\nTranscript:\n"+transcript_text
+    elif task=="topic":
+        user="What is the current discussion topic? Answer in 2-3 lines using the latest part of the transcript.\n\nTranscript:\n"+transcript_text
     elif task=="report":
         user=("Write a professional meeting report: title, participants, summary, key points, decisions, action items, "
               "then the full transcript at the end.\n\nTranscript:\n"+transcript_text)
@@ -389,7 +491,8 @@ def _agent_prompts(task,transcript,question,hear):
               "If it is a general question, answer it directly with full information.\n\nTranscript:\n"+transcript_text)
     return system,user
 def _agent_limits(task):
-    return {"explain":(700,15),"summary":(900,20),"action":(700,20),"report":(1600,25)}.get(task,(900,20))
+    return {"explain":(700,15),"summary":(900,20),"action":(700,20),"report":(1600,25),
+            "keypoints":(700,20),"decisions":(700,20),"topic":(300,15)}.get(task,(900,20))
 def _groq_llm(system,user,task="explain"):
     key=_env_key("GROQ_API_KEY")
     if not key: _agent_diag["groq_last_error"]="auth"; return None
@@ -525,49 +628,73 @@ async def agent(req: Request, authorization: str = Header(default="")):
         else:
             result=agent_local(task,transcript,question)
     saved=None
-    if task in ("report","summary","action"):
+    if task in ("report","summary","action","keypoints","decisions"):
         name=f"CrossTalk-{task}-{time.strftime('%Y%m%d-%H%M%S')}.txt"; path=UPLOADS/f"{user['id']}-{name}"
-        path.write_text(result,encoding="utf-8")
-        c=db(); cur=c.execute("INSERT INTO files(user_id,name,path,size,created,kind) VALUES(?,?,?,?,?,?)",(user["id"],name,str(path),path.stat().st_size,time.time(),task)); c.commit(); saved=cur.lastrowid; c.close()
+        data=result.encode("utf-8")
+        try: path.write_bytes(data)
+        except Exception: pass
+        saved=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content) VALUES(?,?,?,?,?,?,?)",
+                    (user["id"],name,str(path),len(data),time.time(),task,data),ret_id=True)
     return {"result":result,"savedFileId":saved,"brain":brain}
 
 # ---------- history & files ----------
 @app.post("/api/history")
 async def save_history(req: Request, authorization: str = Header(default="")):
-    user=auth_user(authorization); b=await req.json(); c=db()
-    cur=c.execute("INSERT INTO history(user_id,code,title,ended,duration,participants,transcript,recorded) VALUES(?,?,?,?,?,?,?,?)",
-        (user["id"],b.get("code",""),b.get("title","Meeting"),time.time(),int(b.get("duration",0)),json.dumps(b.get("participants",[])),json.dumps(b.get("transcript",[])),1 if b.get("recorded") else 0))
-    c.commit(); hid=cur.lastrowid; c.close(); return {"id":hid}
+    user=auth_user(authorization); b=await req.json()
+    # dedupe: same user+code saved twice within 2 minutes = same meeting end
+    recent=qexec("SELECT id FROM history WHERE user_id=? AND code=? AND ended>? ORDER BY ended DESC",
+                 (user["id"],b.get("code",""),time.time()-120),one=True)
+    if recent: return {"id":recent["id"],"deduped":True}
+    hid=qexec("INSERT INTO history(user_id,code,title,ended,duration,participants,transcript,recorded,summary) VALUES(?,?,?,?,?,?,?,?,?)",
+        (user["id"],b.get("code",""),b.get("title","Meeting"),time.time(),int(b.get("duration",0)),
+         json.dumps(b.get("participants",[])),json.dumps(b.get("transcript",[])),
+         1 if b.get("recorded") else 0,b.get("summary","")),ret_id=True)
+    return {"id":hid}
 @app.get("/api/history")
 def history(authorization: str = Header(default="")):
-    user=auth_user(authorization); c=db(); rows=c.execute("SELECT * FROM history WHERE user_id=? ORDER BY ended DESC LIMIT 50",(user["id"],)).fetchall(); c.close()
-    return [{"id":r["id"],"code":r["code"],"title":r["title"],"ended":r["ended"],"duration":r["duration"],"participants":json.loads(r["participants"] or "[]"),"transcript":json.loads(r["transcript"] or "[]"),"recorded":bool(r["recorded"])} for r in rows]
+    user=auth_user(authorization)
+    rows=qexec("SELECT * FROM history WHERE user_id=? ORDER BY ended DESC LIMIT 50",(user["id"],))
+    return [{"id":r["id"],"code":r["code"],"title":r["title"],"ended":r["ended"],"duration":r["duration"],
+             "participants":json.loads(r["participants"] or "[]"),"transcript":json.loads(r["transcript"] or "[]"),
+             "recorded":bool(r["recorded"]),"summary":r.get("summary") or ""} for r in rows]
 @app.delete("/api/history/{hid}")
 def del_history(hid:int, authorization: str = Header(default="")):
-    user=auth_user(authorization); c=db(); c.execute("DELETE FROM history WHERE id=? AND user_id=?",(hid,user["id"])); c.commit(); c.close(); return {"ok":True}
+    user=auth_user(authorization); qexec("DELETE FROM history WHERE id=? AND user_id=?",(hid,user["id"])); return {"ok":True}
 @app.post("/api/files")
 async def upload(file: UploadFile = File(...), authorization: str = Header(default="")):
     user=auth_user(authorization); data=await file.read()
-    safe=re.sub(r"[^A-Za-z0-9._-]","_",file.filename or "file"); path=UPLOADS/f"{user['id']}-{int(time.time())}-{safe}"; path.write_bytes(data)
-    c=db(); cur=c.execute("INSERT INTO files(user_id,name,path,size,created,kind) VALUES(?,?,?,?,?,?)",(user["id"],file.filename,str(path),len(data),time.time(),"upload")); c.commit(); fid=cur.lastrowid; c.close()
+    if len(data)>25*1024*1024: return JSONResponse({"error":"File is too large (max 25 MB)."},400)
+    safe=re.sub(r"[^A-Za-z0-9._-]","_",file.filename or "file"); path=UPLOADS/f"{user['id']}-{int(time.time())}-{safe}"
+    try: path.write_bytes(data)
+    except Exception: pass
+    fid=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content) VALUES(?,?,?,?,?,?,?)",
+              (user["id"],file.filename,str(path),len(data),time.time(),"upload",data),ret_id=True)
     return {"id":fid,"name":file.filename,"size":len(data)}
 @app.get("/api/files")
 def files(authorization: str = Header(default="")):
-    user=auth_user(authorization); c=db(); rows=c.execute("SELECT id,name,size,created,kind FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],)).fetchall(); c.close()
-    return [dict(r) for r in rows]
+    user=auth_user(authorization)
+    return qexec("SELECT id,name,size,created,kind FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],))
 @app.get("/api/files/{fid}")
 def download(fid:int, authorization: str = Header(default="")):
-    user=auth_user(authorization); c=db(); r=c.execute("SELECT * FROM files WHERE id=? AND user_id=?",(fid,user["id"])).fetchone(); c.close()
-    if not r or not Path(r["path"]).exists(): raise HTTPException(404,"File not found.")
-    return FileResponse(r["path"],filename=r["name"],media_type=mimetypes.guess_type(r["name"])[0] or "application/octet-stream")
+    user=auth_user(authorization)
+    r=qexec("SELECT * FROM files WHERE id=? AND user_id=?",(fid,user["id"]),one=True)
+    if not r: raise HTTPException(404,"File not found.")
+    content=r.get("content")
+    if content:
+        return Response(bytes(content),media_type=mimetypes.guess_type(r["name"])[0] or "application/octet-stream",
+                        headers={"Content-Disposition":f'attachment; filename="{r["name"]}"'})
+    if r.get("path") and Path(r["path"]).exists():
+        return FileResponse(r["path"],filename=r["name"],media_type=mimetypes.guess_type(r["name"])[0] or "application/octet-stream")
+    raise HTTPException(404,"File not found.")
 @app.delete("/api/files/{fid}")
 def del_file(fid:int, authorization: str = Header(default="")):
-    user=auth_user(authorization); c=db(); r=c.execute("SELECT * FROM files WHERE id=? AND user_id=?",(fid,user["id"])).fetchone()
+    user=auth_user(authorization)
+    r=qexec("SELECT * FROM files WHERE id=? AND user_id=?",(fid,user["id"]),one=True)
     if r:
         try: Path(r["path"]).unlink(missing_ok=True)
         except Exception: pass
-        c.execute("DELETE FROM files WHERE id=?",(fid,)); c.commit()
-    c.close(); return {"ok":True}
+        qexec("DELETE FROM files WHERE id=?",(fid,))
+    return {"ok":True}
 
 # ---------- meetings signalling ----------
 meetings={}  # code -> {host:id, peers:{...}, transcript:[shared entries]}
@@ -593,7 +720,10 @@ async def send(peer,msg):
 def add_transcript(m,name,text,kind):
     text=(text or "").strip()
     if not text: return None
-    entry={"id":secrets.token_hex(6),"name":name,"text":text,"kind":kind,"ts":time.time()}
+    now=time.time()
+    for e in reversed(m.get("transcript",[])[-8:]):  # duplicate final line within 4s
+        if e["name"]==name and e["text"]==text and e["kind"]==kind and now-e.get("ts",0)<4: return e
+    entry={"id":secrets.token_hex(6),"name":name,"text":text,"kind":kind,"ts":now}
     m.setdefault("transcript",[]).append(entry)
     return entry
 def roster(m):
@@ -658,7 +788,7 @@ async def ws(websocket: WebSocket, code: str):
                 if g: await send(g,{"type":"declined","message":"The host declined your request."})
             elif t=="admitted_ack":
                 await broadcast(m,{"type":"roster","roster":roster(m)})
-            elif t in ("chat","line","hand","mute_state","hear","signal","file_share"):
+            elif t in ("chat","line","hand","mute_state","hear","signal","file_share") and me["admitted"]:
                 if t=="hand": me["hand"]=bool(msg.get("hand"))
                 if t=="mute_state": me["muted"]=bool(msg.get("muted"))
                 if t=="hear": me["hear"]=msg.get("hear",me["hear"])
