@@ -4,3 +4,4 @@ websockets
 python-multipart
 edge-tts
 httpx
+psycopg[binary]

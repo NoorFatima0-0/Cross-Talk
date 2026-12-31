@@ -10,13 +10,14 @@ UPLOADS = DATA / "uploads"; UPLOADS.mkdir(exist_ok=True)
 DB = DATA / "crosstalk.db"
 app = FastAPI(title="CrossTalk")
 
-DATABASE_URL=os.environ.get("DATABASE_URL","").strip()
+DATABASE_URL=os.environ.get("DATABASE_URL","").strip().strip('"').strip("'")
 IS_PG=DATABASE_URL.startswith(("postgres://","postgresql://"))
+DB_ERROR="none"
 def db():
     if IS_PG:
         import psycopg
         from psycopg.rows import dict_row
-        return psycopg.connect(DATABASE_URL.replace("postgres://","postgresql://",1),row_factory=dict_row)
+        return psycopg.connect(DATABASE_URL.replace("postgres://","postgresql://",1),row_factory=dict_row,connect_timeout=5)
     c = sqlite3.connect(DB); c.row_factory = sqlite3.Row; return c
 def _sql(q): return q.replace("?","%s") if IS_PG else q
 def qexec(q,params=(),one=False,ret_id=False):
@@ -51,7 +52,8 @@ def init():
         for table,col,typ in [("users","settings","TEXT"),("users","created","REAL"),
                               ("tokens","created","REAL"),("tokens","expires","REAL"),
                               ("history","summary","TEXT"),("files","content",blob)]:
-            try: cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+            # PG: IF NOT EXISTS avoids an error that would roll back the CREATEs above
+            try: cur.execute(f"ALTER TABLE {table} ADD COLUMN {'IF NOT EXISTS ' if IS_PG else ''}{col} {typ}")
             except Exception: c.rollback() if IS_PG else None
         c.commit()
     finally: c.close()
@@ -63,7 +65,21 @@ def hashpw(p, salt=None):
 def checkpw(p, stored):
     try: return secrets.compare_digest(hashpw(p, stored.split("$")[0]), stored)
     except Exception: return False
-init()
+# Startup must never crash the whole app: if Postgres is unreachable/misconfigured,
+# retry briefly (database may still be booting), then fall back to SQLite and report
+# the category in /api/health instead of dying on import.
+for _attempt in range(4):
+    try:
+        init(); DB_ERROR="none"; break
+    except Exception as _e:
+        DB_ERROR=type(_e).__name__
+        print(f"[db] init failed attempt {_attempt+1}: {DB_ERROR}",flush=True)
+        if not IS_PG: break
+        if _attempt<3: time.sleep(3)
+        else:
+            IS_PG=False
+            try: init()
+            except Exception as _e2: DB_ERROR=type(_e2).__name__; print(f"[db] sqlite fallback failed: {DB_ERROR}",flush=True)
 
 TOKEN_TTL=30*24*3600
 def _issue_token(uid):
@@ -82,8 +98,8 @@ def auth_user(authorization=""):
 @app.get("/api/health")
 def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
     "database":"postgres" if IS_PG else "sqlite",
-    "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),
-    "version":"final-audit-1"}
+    "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),"db_error":DB_ERROR,
+    "version":"db-crash-fix-1"}
 @app.get("/api/ice")
 def ice_config():
     servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
