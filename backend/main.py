@@ -101,7 +101,7 @@ def auth_user(authorization=""):
 def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
     "database":"postgres" if IS_PG else "sqlite",
     "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),"db_error":DB_ERROR,
-    "version":"meeting-files-agent-1"}
+    "version":"full-test-fix-1"}
 @app.get("/api/ice")
 def ice_config():
     servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
@@ -284,7 +284,7 @@ def _env_key(name):
 def _agent_prompts(task,transcript,question,user_name="",attendance=None):
     lines=_clean_lines(transcript)[-80:]
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
-    style="Reply in the same language as the user's question (or the meeting transcript), natural style, keep common English technical terms."
+    style=("Reply in Roman Urdu mixed with common English technical terms (natural spoken style, Latin letters only) ""unless the user clearly wrote in another language/script, then match that. Never use Devanagari or Urdu script ""unless the user wrote in that script. Keep headings short and simple.")
     system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a meeting app. "
             "You can answer general knowledge questions AND questions about the live meeting using the shared transcript below. "
             "Never invent meeting facts that are not in the transcript; say clearly if something was not discussed. "
