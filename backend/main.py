@@ -1,6 +1,6 @@
 import os, json, sqlite3, hashlib, secrets, re, time, urllib.parse, urllib.request, asyncio, mimetypes
 from pathlib import Path
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Header, HTTPException, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Form, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -42,7 +42,7 @@ def init():
      f"CREATE TABLE IF NOT EXISTS users(id {pk},email TEXT UNIQUE,name TEXT,pass TEXT,settings TEXT,created REAL)",
      "CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY,user_id INTEGER,created REAL,expires REAL)",
      f"CREATE TABLE IF NOT EXISTS history(id {pk},user_id INTEGER,code TEXT,title TEXT,ended REAL,duration INTEGER,participants TEXT,transcript TEXT,recorded INTEGER DEFAULT 0,summary TEXT)",
-     f"CREATE TABLE IF NOT EXISTS files(id {pk},user_id INTEGER,name TEXT,path TEXT,size INTEGER,created REAL,kind TEXT,content {blob})",
+     f"CREATE TABLE IF NOT EXISTS files(id {pk},user_id INTEGER,name TEXT,path TEXT,size INTEGER,created REAL,kind TEXT,content {blob},meeting_code TEXT,meeting_id INTEGER,source TEXT,note TEXT)",
     ]
     c=db()
     try:
@@ -51,7 +51,9 @@ def init():
         # migrations for existing SQLite/Postgres tables
         for table,col,typ in [("users","settings","TEXT"),("users","created","REAL"),
                               ("tokens","created","REAL"),("tokens","expires","REAL"),
-                              ("history","summary","TEXT"),("files","content",blob)]:
+                              ("history","summary","TEXT"),("history","attendance","TEXT"),("files","content",blob),
+                              ("files","meeting_code","TEXT"),("files","meeting_id","INTEGER"),
+                              ("files","source","TEXT"),("files","note","TEXT")]:
             # PG: IF NOT EXISTS avoids an error that would roll back the CREATEs above
             try: cur.execute(f"ALTER TABLE {table} ADD COLUMN {'IF NOT EXISTS ' if IS_PG else ''}{col} {typ}")
             except Exception: c.rollback() if IS_PG else None
@@ -99,7 +101,7 @@ def auth_user(authorization=""):
 def health(): return {"ok": True, "app": "CrossTalk", "time": time.time(),
     "database":"postgres" if IS_PG else "sqlite",
     "persistent":IS_PG or bool(os.environ.get("CROSSTALK_PERSISTENT_VOLUME")),"db_error":DB_ERROR,
-    "version":"db-crash-fix-1"}
+    "version":"meeting-files-agent-1"}
 @app.get("/api/ice")
 def ice_config():
     servers=[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun1.l.google.com:19302"}]
@@ -132,6 +134,7 @@ def me(authorization: str = Header(default="")):
     u=auth_user(authorization)
     try: settings=json.loads(u.get("settings") or "{}")
     except Exception: settings={}
+    settings.pop("hear",None)  # legacy field, no longer used
     return {"user":{"id":u["id"],"name":u["name"],"email":u["email"]},"settings":settings,
             "tokenExpires":u.get("token_expires")}
 
@@ -150,238 +153,16 @@ def logout(authorization: str = Header(default="")):
 @app.get("/api/settings")
 def get_settings(authorization: str = Header(default="")):
     u=auth_user(authorization)
-    try: return json.loads(u.get("settings") or "{}")
+    try:
+        settings=json.loads(u.get("settings") or "{}"); settings.pop("hear",None); return settings
     except Exception: return {}
 
 @app.put("/api/settings")
 async def put_settings(req: Request, authorization: str = Header(default="")):
     u=auth_user(authorization); b=await req.json()
-    keep={k:b.get(k) for k in ("hear","name","captions","mic","cam","translatedVoice") if k in b}
+    keep={k:b.get(k) for k in ("name","captions","mic","cam") if k in b}
     qexec("UPDATE users SET settings=? WHERE id=?",(json.dumps(keep),u["id"]))
     return keep
-
-# ---------- translation (backend only; optional owner key via env, keyless fallback) ----------
-LANGS={"ur":"Urdu","en":"English","ja":"Japanese","es":"Spanish","ar":"Arabic","hi":"Hindi","fr":"French","de":"German","zh":"Chinese","ko":"Korean","tr":"Turkish","fa":"Persian","ru":"Russian","it":"Italian","pt":"Portuguese","bn":"Bengali","pa":"Punjabi","ps":"Pashto","la":"Latin"}
-def detect_local(text):
-    if any("\u3040"<=c<="\u30ff" for c in text): return "ja"
-    if any("\u0600"<=c<="\u06ff" for c in text): return "ur"
-    if any("\u4e00"<=c<="\u9fff" for c in text): return "zh"
-    if any("\uac00"<=c<="\ud7af" for c in text): return "ko"
-    if any("\u0900"<=c<="\u097f" for c in text): return "hi"
-    return "auto"
-# ---------- natural spoken style (Roman Urdu mix; other languages colloquial) ----------
-# Noor's rule: NOT pure formal Urdu. Captions for Urdu are Roman Urdu mixed with
-# English words (meeting, report, budget stay English); spoken voice keeps Urdu
-# script for correct pronunciation but with common spoken words. Other languages:
-# natural wording, common English technical terms kept. Best-effort: Urdu script
-# omits short vowels, so transliteration uses a common-word dictionary first and
-# letter mapping after; Google romanization is used when the provider returns it.
-_UR_SPOKEN=[("براہ کرم","پلیز"),("براہِ کرم","پلیز"),("برائے مہربانی","پلیز"),("جلسہ","meeting"),("آغاز","شروع"),("اختتام","ختم"),
-("ارسال کریں","بھیج دیں"),("ارسال کر دیں","بھیج دیں"),("موصول ہوا","مل گیا"),("موصول ہوئی","مل گئی"),
-("فراہم کریں","دے دیں"),("ملاقات","meeting"),("اجلاس","meeting"),("پیشکش","presentation"),("میٹنگ","meeting"),("رپورٹ","report"),("بجٹ","budget"),
-("ای میل","email"),("ایمیل","email"),("فائل","file"),("لنک","link"),("اسکرین شیئر","screen share"),
-("اسکرین","screen"),("کیمرہ","camera"),("چیٹ","chat"),("سمری","summary"),("خلاصہ","summary"),
-("پروجیکٹ","project"),("پریزنٹیشن","presentation"),("ڈیڈ لائن","deadline"),("ٹیم","team"),
-("کلائنٹ","client"),("آن لائن","online"),("اپ ڈیٹ","update"),("اپڈیٹ","update"),("ڈاؤن لوڈ","download"),
-("اپ لوڈ","upload"),("لاگ ان","login"),("پاس ورڈ","password"),("کوڈ","code"),("ویڈیو","video"),
-("آڈیو","audio"),("مائیک","mic"),("کمپیوٹر","computer"),("موبائل","mobile"),("انٹرنیٹ","internet"),
-("ویب سائٹ","website"),("ایپ","app"),("سافٹ ویئر","software"),("ہارڈ ویئر","hardware"),("ڈیٹا","data"),
-("سسٹم","system"),("نیٹ ورک","network"),("سرور","server"),("اکاؤنٹ","account"),("میسج","message"),
-("پیغام","message"),("کال","call"),("شیئر","share"),("سلائیڈ","slide"),("ڈاکومنٹ","document"),
-("دستاویز","document"),("ٹاسک","task"),("کام","kaam")]
-_UR_WORDS={"ہے":"hai","ہیں":"hain","ہوں":"hun","ہو":"ho","ہوگا":"hoga","ہوگی":"hogi","ہوئے":"hue",
-"کا":"ka","کی":"ki","کے":"ke","کو":"ko","میں":"mein","سے":"se","پر":"par","اور":"aur","یا":"ya",
-"یہ":"ye","وہ":"wo","اس":"is","اُس":"us","ان":"in","اُن":"un","نہیں":"nahi","نہ":"na","بھی":"bhi",
-"تو":"to","کہ":"ke","جو":"jo","جب":"jab","اب":"ab","ابھی":"abhi","پھر":"phir","بہت":"bohat",
-"اچھا":"acha","ٹھیک":"theek","شکریہ":"shukriya","براہ":"barah","کرم":"karam","پلیز":"please",
-"کر":"kar","کرو":"karo","کریں":"karein","کرنا":"karna","کرتا":"karta","کرتی":"karti","کرتے":"karte",
-"کیا":"kya","کیوں":"kyun","کیسے":"kaise","کب":"kab","کہاں":"kahan","کون":"kaun","کتنا":"kitna",
-"میرا":"mera","میری":"meri","میرے":"mere","تمہارا":"tumhara","آپ":"aap","آپکا":"aapka","ہم":"hum",
-"تم":"tum","میں نے":"mein ne","نے":"ne","لیے":"liye","ساتھ":"saath","بعد":"baad","پہلے":"pehle",
-"آج":"aaj","کل":"kal","وقت":"waqt","دن":"din","رات":"raat","صبح":"subha","شام":"shaam",
-"شروع":"shuru","ختم":"khatam","بھیج":"bhej","بھیجیں":"bhejein","دیں":"dein","دو":"do","دے":"de",
-"لیں":"lein","لو":"lo","آؤ":"aao","جاؤ":"jao","رکو":"ruko","سنو":"suno","دیکھو":"dekho","بتاؤ":"batao",
-"بتائیں":"batayein","سمجھ":"samajh","سمجھایا":"samjhaya","بات":"baat","باتیں":"baatein","لوگ":"log",
-"بندہ":"banda","دوست":"dost","سر":"sir","استاد":"teacher","طالب":"student","علم":"ilm",
-"ضروری":"zaroori","مسئلہ":"masla","حل":"hal","سوال":"sawal","جواب":"jawab","مثال":"misal",
-"جیسے":"jaise","ایسے":"aise","ویسے":"waise","لیکن":"lekin","مگر":"magar","اگر":"agar","ورنہ":"warna",
-"چاہیے":"chahiye","چاہتا":"chahta","چاہتی":"chahti","سکتا":"sakta","سکتی":"sakti","سکتے":"sakte",
-"رہا":"raha","رہی":"rahi","رہے":"rahe","گیا":"gaya","گئی":"gayi","گئے":"gaye","آیا":"aya","آئی":"ayi",
-"مل":"mil","ملا":"mila","ملی":"mili","دیا":"diya","دی":"di","لیا":"liya","لی":"li",
-"بڑا":"bara","بڑی":"bari","چھوٹا":"chhota","چھوٹی":"chhoti","نیا":"naya","نئی":"nayi","پرانا":"purana",
-"سب":"sab","ہر":"har","کچھ":"kuch","کوئی":"koi","ایک":"ek","دو":"do","تین":"teen","چار":"chaar",
-"پانچ":"paanch","پیسے":"paise","پیسہ":"paisa","قیمت":"qeemat","مہنگا":"mehnga","سستا":"sasta",
-"گھر":"ghar","شہر":"sheher","ملک":"mulk","زبان":"zuban","انگریزی":"English","اردو":"Urdu",
-"جاپانی":"Japanese","ہسپانوی":"Spanish","عربی":"Arabic","ترجمہ":"translation","آواز":"awaz",
-"سننا":"sunna","بولنا":"bolna","بولیں":"bolein","سنیں":"sunein","دکھاؤ":"dikhao","دکھائیں":"dikhayein",
-"تیار":"tayyar","مکمل":"complete","نامکمل":"incomplete","صحیح":"sahi","غلط":"ghalat","آسان":"asaan",
-"مشکل":"mushkil","جلدی":"jaldi","آہستہ":"aahista","دیر":"dair","فوراً":"foran","ہمیشہ":"hamesha",
-"کبھی":"kabhi","شاید":"shayad","ضرور":"zaroor","بس":"bas","صرف":"sirf","زیادہ":"zyada","کم":"kam",
-"اوپر":"upar","نیچے":"neeche","اندر":"andar","باہر":"bahar","یہاں":"yahan","وہاں":"wahan",
-"ادھر":"idhar","ادھر":"udhar","قریب":"qareeb","دور":"door","سامنے":"samne","پیچھے":"peeche",
-"کے لیے":"ke liye","کے ساتھ":"ke saath","کے بعد":"ke baad","ہو گیا":"ho gaya","ہو گئی":"ho gayi",
-"کر دیا":"kar diya","کر دیں":"kar dein","بھیج دیں":"bhej dein","بھیج دو":"bhej do","مل گیا":"mil gaya",
-"مل گئی":"mil gayi","چل رہا":"chal raha","چل رہی":"chal rahi","آ رہا":"aa raha","جا رہا":"ja raha",
-"دیکھ لو":"dekh lo","سن لو":"sun lo","بتا دو":"bata do","بتا دیں":"bata dein","سمجھ آئی":"samajh ayi","ہیلو":"hello","انتظار":"intazar","فیصلہ":"faisla","فیصلہ کیا":"faisla kiya","ہیلو":"hello"}
-_UR_CHARS={"ا":"a","آ":"aa","ب":"b","پ":"p","ت":"t","ٹ":"t","ث":"s","ج":"j","چ":"ch","ح":"h","خ":"kh",
-"د":"d","ڈ":"d","ذ":"z","ر":"r","ڑ":"r","ز":"z","ژ":"zh","س":"s","ش":"sh","ص":"s","ض":"z","ط":"t",
-"ظ":"z","ع":"a","غ":"gh","ف":"f","ق":"q","ک":"k","گ":"g","ل":"l","م":"m","ن":"n","ں":"n","و":"o",
-"ہ":"h","ھ":"h","ء":"","ی":"i","ے":"e","ؤ":"o","ئ":"i","ۃ":"t","ٰ":"a","ً":"an","ٌ":"un","ٍ":"in",
-"َ":"a","ُ":"u","ِ":"i","ّ":"","ْ":"","ٔ":"","ٓ":"","۔":".","؟":"?","،":",","؛":";","٪":"%"}
-def _roman_word(w):
-    if w in _UR_WORDS: return _UR_WORDS[w]
-    if all(ord(c)<128 for c in w): return w
-    out=""; chars=list(w)
-    for i,c in enumerate(chars):
-        if c=="و" and i>0 and chars[i-1] not in "اآ": out+="o"
-        elif c=="ی" and i==len(chars)-1 and i>0: out+="i"
-        elif c=="ے": out+="e"
-        else: out+=_UR_CHARS.get(c,c)
-    out=re.sub(r"(.)\1{2,}",r"\1\1",out)
-    return out
-def roman_urdu(text):
-    # multi-word phrases first
-    for ur,ro in sorted(_UR_WORDS.items(),key=lambda x:-len(x[0])):
-        if " " in ur: text=text.replace(ur,ro)
-    parts=re.split(r"(\s+)",text)
-    return "".join(p if p.isspace() else _roman_word(p.strip("۔؟،"))+("." if p.endswith("۔") else "?" if p.endswith("؟") else "," if p.endswith("،") else "") for p in parts).strip()
-# other languages: keep common English tech terms (post-replace translated forms)
-_TECH_POST={
- "ar":[("اجتماع","meeting"),("تقرير","report"),("ميزانية","budget"),("بريد إلكتروني","email"),("ملف","file"),("رابط","link"),("شاشة","screen"),("كاميرا","camera"),("دردشة","chat"),("مشروع","project"),("عرض تقديمي","presentation"),("فريق","team"),("عميل","client"),("فيديو","video"),("صوت","audio"),("حاسوب","computer"),("هاتف","mobile"),("مشاركة","share")],
- "hi":[("बैठक","meeting"),("रिपोर्ट","report"),("बजट","budget"),("ईमेल","email"),("फ़ाइल","file"),("लिंक","link"),("स्क्रीन","screen"),("कैमरा","camera"),("चैट","chat"),("प्रोजेक्ट","project"),("प्रेज़ेंटेशन","presentation"),("टीम","team"),("क्लाइंट","client"),("वीडियो","video"),("ऑडियो","audio"),("कंप्यूटर","computer"),("मोबाइल","mobile"),("शेयर","share")],
- "ja":[("会議","meeting"),("レポート","report"),("予算","budget"),("メール","email"),("ファイル","file"),("リンク","link"),("画面","screen"),("カメラ","camera"),("チャット","chat"),("プロジェクト","project"),("プレゼンテーション","presentation"),("チーム","team"),("クライアント","client"),("ビデオ","video"),("音声","audio"),("共有","share")],
- "es":[("reunión","meeting"),("informe","report"),("presupuesto","budget"),("correo electrónico","email"),("archivo","file"),("enlace","link"),("pantalla","screen"),("cámara","camera"),("chat","chat"),("proyecto","project"),("presentación","presentation"),("equipo","team"),("cliente","client"),("compartir","share")],
- "fr":[("réunion","meeting"),("rapport","report"),("budget","budget"),("e-mail","email"),("fichier","file"),("lien","link"),("écran","screen"),("caméra","camera"),("projet","project"),("présentation","presentation"),("équipe","team"),("partager","share")],
- "de":[("Besprechung","meeting"),("Bericht","report"),("Budget","budget"),("E-Mail","email"),("Datei","file"),("Link","link"),("Bildschirm","screen"),("Kamera","camera"),("Projekt","project"),("Präsentation","presentation"),("Team","team"),("teilen","share")],
-}
-def style_translation(out,target,roman_hint=""):
-    """Return (caption_text, spoken_text). Urdu caption = Roman Urdu mix;
-    spoken = natural Urdu script. Others: colloquial with English tech terms."""
-    if target=="ur":
-        spoken=out
-        for a,b in _UR_SPOKEN: spoken=spoken.replace(a,b)
-        spoken=spoken.replace("kaam","کام")
-        if roman_hint and re.search(r"[A-Za-z]",roman_hint):
-            cap=roman_hint
-            for a,b in [("barah-e-karam","please"),("barah e karam","please"),("barah karm","please"),
-                        ("barah-e-karm","please"),("aaghaz","shuru"),("ikhtitam","khatam"),
-                        ("mulaqat","meeting"),("ajalas","meeting"),("ijlas","meeting"),("ajlas","meeting"),
-                        ("khulasa","summary"),("paigham","message"),("dastaveez","document"),
-                        ("taakheer","dair"),("helo","hello"),("majhe","mujhe"),("apani","apni"),
-                        ("kise","kaise"),("hen","hain"),("jalsah","meeting"),("jalsa","meeting"),
-                        ("sharo","shuru"),("baraye maharbani","please"),("baraye meharbani","please"),
-                        ("maharbani","please"),("meharbani","please"),("bhejen","bhej dein"),
-                        ("tyar","tayyar"),("karin","karein"),("bhegen","bhej dein"),("bhejein","bhej dein"),
-                        ("parizntation","presentation"),("peshkash","presentation"),("peshakash","presentation")]:
-                cap=re.sub(r"\b"+re.escape(a)+r"\b",b,cap,flags=re.I)
-            # ensure English tech terms from spoken replacements appear in caption
-            for a,b in _UR_SPOKEN:
-                if b.isascii() and a in out: cap=re.sub(r"\b"+re.escape(roman_urdu(a))+r"\b",b,cap,flags=re.I)
-        else:
-            cap=roman_urdu(spoken)
-        return cap,spoken
-    text=out
-    for a,b in _TECH_POST.get(target,[]): text=text.replace(a,b)
-    return text,text
-def translate_sync(text,target):
-    # Optional owner key in server env only (never sent to frontend)
-    gkey=os.environ.get("GOOGLE_TRANSLATE_API_KEY")
-    if gkey:
-        try:
-            body=json.dumps({"q":text,"target":target,"format":"text"}).encode()
-            req=urllib.request.Request(f"https://translation.googleapis.com/language/translate/v2?key={gkey}",data=body,headers={"Content-Type":"application/json"})
-            d=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())["data"]["translations"][0]
-            return d["translatedText"],d.get("detectedSourceLanguage","auto"),"online",""
-        except Exception: pass
-    libre=os.environ.get("LIBRETRANSLATE_URL")
-    if libre:
-        try:
-            body=json.dumps({"q":text,"source":"auto","target":target,"api_key":os.environ.get("LIBRETRANSLATE_API_KEY","")}).encode()
-            req=urllib.request.Request(libre.rstrip("/")+"/translate",data=body,headers={"Content-Type":"application/json"})
-            d=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())
-            det=d.get("detectedLanguage",{}).get("language","auto") if isinstance(d.get("detectedLanguage"),dict) else "auto"
-            return d["translatedText"],det,"online",""
-        except Exception: pass
-    # Keyless chain: Google gtx -> MyMemory
-    q=urllib.parse.quote(text)
-    url=f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={target}&dt=t&dt=rm&q={q}"
-    try:
-        req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0"})
-        data=json.loads(urllib.request.urlopen(req,timeout=4).read().decode())
-        out="".join(seg[0] for seg in data[0] if seg and seg[0])
-        roman=""
-        for seg in data[0]:
-            if seg and not seg[0]:
-                for cand in seg[1:]:
-                    if isinstance(cand,str) and cand and all(ord(c)<128 for c in cand): roman=cand
-        detected=data[2] if len(data)>2 else "auto"
-        if out: return out,detected,"online",roman
-    except Exception: pass
-    try:
-        url2=f"https://api.mymemory.translated.net/get?q={q}&langpair=autodetect|{target}"
-        data=json.loads(urllib.request.urlopen(url2,timeout=4).read().decode())
-        out=data["responseData"]["translatedText"]
-        if out and "MYMEMORY WARNING" not in out: return out,detect_local(text),"online",""
-    except Exception: pass
-    return text,detect_local(text),"unavailable",""
-
-_translate_cache={}; _translate_inflight={}
-@app.post("/api/translate")
-async def translate(req: Request):
-    b=await req.json(); text=(b.get("text") or "").strip(); target=(b.get("target") or "ur").split("-")[0]
-    if not text: return {"translated":"","detected":"auto"}
-    key=(target,text)
-    if key in _translate_cache: return _translate_cache[key]
-    task=_translate_inflight.get(key)
-    if task is None:
-        async def run():
-            out,det,src,roman=await asyncio.to_thread(translate_sync,text,target)
-            cap,spoken=style_translation(out,target,roman) if src=="online" else (out,out)
-            return {"translated":cap,"spoken":spoken,"detected":det,"detectedName":LANGS.get(det,det),"source":src}
-        task=asyncio.ensure_future(run()); _translate_inflight[key]=task
-    try:
-        result=await task
-    finally:
-        _translate_inflight.pop(key,None)
-    if result.get("source")=="online":
-        _translate_cache[key]=result
-        if len(_translate_cache)>500: _translate_cache.pop(next(iter(_translate_cache)))
-    return result
-
-VOICES={"ur":"ur-PK-UzmaNeural","en":"en-US-AriaNeural","ja":"ja-JP-NanamiNeural","es":"es-ES-ElviraNeural","ar":"ar-SA-ZariyahNeural","hi":"hi-IN-SwaraNeural","fr":"fr-FR-DeniseNeural","de":"de-DE-KatjaNeural","zh":"zh-CN-XiaoxiaoNeural","ko":"ko-KR-SunHiNeural","tr":"tr-TR-EmelNeural","fa":"fa-IR-DilaraNeural","ru":"ru-RU-SvetlanaNeural","it":"it-IT-ElsaNeural","pt":"pt-BR-FranciscaNeural","bn":"bn-IN-TanishaaNeural"}
-async def _tts_first_chunk(text,lang):
-    import edge_tts
-    comm=edge_tts.Communicate(text,VOICES.get(lang,"en-US-AriaNeural"))
-    stream=comm.stream(); first=b""
-    async for chunk in stream:
-        if chunk["type"]=="audio" and chunk["data"]:
-            first=chunk["data"]; break
-    return first,stream
-@app.get("/api/tts")
-async def tts_stream(text: str = "", lang: str = "ur"):
-    text=(text or "").strip()[:500]; lang=(lang or "ur").split("-")[0]
-    if not text: return JSONResponse({"error":"No text."},400)
-    try:
-        first,stream=await _tts_first_chunk(text,lang)  # peek so failures still return 503 for browser fallback
-        if not first: raise RuntimeError("no audio")
-        async def gen():
-            yield first
-            async for chunk in stream:
-                if chunk["type"]=="audio": yield chunk["data"]
-        return StreamingResponse(gen(),media_type="audio/mpeg",headers={"Cache-Control":"no-store"})
-    except Exception:
-        return JSONResponse({"error":"Voice unavailable right now.","fallback":"browser"},503)
-@app.post("/api/tts")
-async def tts(req: Request):
-    b=await req.json(); text=(b.get("text") or "").strip()[:500]; lang=(b.get("lang") or "ur").split("-")[0]
-    if not text: return JSONResponse({"error":"No text."},400)
-    try:
-        first,stream=await _tts_first_chunk(text,lang); audio=first
-        async for chunk in stream:
-            if chunk["type"]=="audio": audio+=chunk["data"]
-        if audio: return Response(audio,media_type="audio/mpeg")
-    except Exception: pass
-    return JSONResponse({"error":"Voice unavailable right now.","fallback":"browser"},503)
 
 # ---------- AI Agent (performs work from transcript; optional LLM key in env) ----------
 ACTION_WORDS=["will","must","need","please","send","prepare","finish","complete","deadline","tomorrow","karna","bhejna","tayyar","debe","deben","enviar","preparar","يجب","أرسل","حضّر","する","送る","準備"]
@@ -408,11 +189,14 @@ def _action_items(lines):
             if not owner and m2: owner=m2.group(1)
             if not owner and re.search(r"\b(I|main|mein)\s+(will|karunga|karungi)\b",t): owner=l["name"]
             when=None
-            for w in ["today","tomorrow","tonight","kal","aaj","deadline","by friday","by monday","next week"]:
-                if w in low: when=w; break
+            dm=re.search(r"\b(by|before|tak|on)\s+((?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|today|tonight|kal|aaj|next week|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}[-/]\d{1,2}(?:[-/]\d{2,4})?)\b",low)
+            if dm: when=dm.group(0)
+            else:
+                for w in ["today","tomorrow","tonight","kal","aaj","deadline","next week","in 2 days","in 3 days","do din","teen din"]:
+                    if w in low: when=w; break
             items.append({"owner":owner or "Not mentioned","task":t,"saidBy":l["name"],"when":when})
     return items
-def agent_local(task,transcript,question=""):
+def agent_local(task,transcript,question="",user_name="",attendance=None):
     lines=_clean_lines(transcript)[-80:]
     texts=[f"{l['name']}: {l['text']}" for l in lines]
     if not lines: return "Abhi meeting mein koi baat record nahi hui. Pehle kuch bolen ya chat karen, phir main summary bana dunga."
@@ -430,13 +214,32 @@ def agent_local(task,transcript,question=""):
             if norm in seen or len(l["text"])<12: continue
             seen.add(norm); key.append(f"{l['name']}: {l['text']}")
         return "Key points:\n"+("\n".join(f"• {k}" for k in key[:12]) if key else "• (short meeting)")
+    if task=="attendance":
+        rows=attendance or []
+        if not rows:
+            rows=[{"name":n,"joined":None,"left":None} for n in participants]
+        out=["Attendance:"]
+        for r in rows:
+            mins=""
+            if r.get("joined") and r.get("left"): mins=f" — {max(0,round((r['left']-r['joined'])/60))} min"
+            elif r.get("joined"): mins=" — still in meeting"
+            out.append(f"• {r.get('name','Guest')}{mins}")
+        return "\n".join(out)
+    if task=="mytasks":
+        me=(user_name or "").strip().lower(); first=me.split()[0] if me else ""
+        mine=[]
+        for it in _action_items(lines):
+            blob=(it["owner"]+" "+it["task"]).lower()
+            if first and (first in blob or it["owner"].lower()==me): mine.append(it)
+        if not mine: return f"My tasks:\n• Meeting mein {user_name or 'aap'} ke naam koi wazeh task assign nahi hua."
+        return "My tasks:\n" + "\n".join(f"{i}. {it['task']}"+(f"  (Deadline: {it['when']})" if it["when"] else "") for i,it in enumerate(mine,1))
     if task=="action":
         items=_action_items(lines)
         if not items: return "Action items:\n• Koi wazeh action item nahi mila. Jab koi kaam assign hoga (kis ne, kya, kab tak), main yahan likh dunga."
         out=["Action items:"]
         for i,it in enumerate(items,1):
             out.append(f"{i}. {it['task']}")
-            out.append(f"   Owner: {it['owner']}  |  Said by: {it['saidBy']}"+(f"  |  When: {it['when']}" if it["when"] else ""))
+            out.append(f"   Owner: {it['owner']}  |  Said by: {it['saidBy']}"+(f"  |  Deadline: {it['when']}" if it["when"] else ""))
         return "\n".join(out)
     if task=="explain":
         q=(question or "").lower(); words=[w for w in re.findall(r"\w+",q) if len(w)>3]
@@ -471,7 +274,6 @@ def agent_local(task,transcript,question=""):
                 +"\n\nFull transcript (all participants):\n" +"\n".join(texts))
     return agent_local("summary",transcript,question)
 
-
 # ---------- LLM brain (Groq, then Gemini on auth failure; rule-based fallback) ----------
 _agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai/gpt-oss-120b"),
              "provider":"none","groq_last_error":"none","gemini_last_error":"none",
@@ -479,19 +281,24 @@ _agent_diag={"last_error":"none","model":os.environ.get("GROQ_LLM_MODEL","openai
              "gemini_model":os.environ.get("GEMINI_MODEL") or "gemini-3.5-flash-lite"}
 def _env_key(name):
     return os.environ.get(name,"").strip().strip('"').strip("'")
-def _agent_prompts(task,transcript,question,hear):
+def _agent_prompts(task,transcript,question,user_name="",attendance=None):
     lines=_clean_lines(transcript)[-80:]
     transcript_text="\n".join(f"{l['name']}: {l['text']}" for l in lines) or "(no meeting transcript yet)"
-    style=("Reply in Roman Urdu mixed with common English words, natural spoken style, not pure formal Urdu."
-           if hear=="ur" else f"Reply in the user's language ({LANGS.get(hear,hear)}), natural style, keep common English technical terms.")
-    system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a multilingual meeting app. "
+    style="Reply in the same language as the user's question (or the meeting transcript), natural style, keep common English technical terms."
+    system=("You are CrossTalk AI Agent, a helpful assistant like ChatGPT inside a meeting app. "
             "You can answer general knowledge questions AND questions about the live meeting using the shared transcript below. "
             "Never invent meeting facts that are not in the transcript; say clearly if something was not discussed. "
             "Be clear and useful. Answer directly and concisely (a short paragraph) unless the user asks for detail, a summary or a report. "+style)
     if task=="summary":
         user="Summarize this meeting: main points, decisions, and anything important.\n\nTranscript:\n"+transcript_text
     elif task=="action":
-        user="Extract action items from this meeting as a numbered list with owner and deadline if mentioned. If none, say so.\n\nTranscript:\n"+transcript_text
+        user="Extract action items from this meeting as a numbered list. For each: task, owner, and deadline/date exactly as mentioned (today, tomorrow, kal, by Friday, a date). If no deadline was said, write Deadline: not mentioned. If none, say so.\n\nTranscript:\n"+transcript_text
+    elif task=="mytasks":
+        user=f"List only tasks assigned to {user_name or 'the current user'} (by name or clearly to them), each with deadline if mentioned. If none, say clearly that no task was assigned to them.\n\nTranscript:\n"+transcript_text
+    elif task=="attendance":
+        user="Make a clean attendance list from this data (name and minutes present if given). Do not invent times.\nAttendance data: "+json.dumps(attendance or [])+"\n\nTranscript:\n"+transcript_text
+    elif task=="pastqa":
+        user=f"Answer this question about a PREVIOUS meeting using only its transcript below. If not discussed, say so.\nQuestion: {question}\n\nPast meeting transcript:\n"+transcript_text
     elif task=="keypoints":
         user="Extract the key points of this meeting as short bullets. Only facts from the transcript.\n\nTranscript:\n"+transcript_text
     elif task=="decisions":
@@ -508,7 +315,8 @@ def _agent_prompts(task,transcript,question,hear):
     return system,user
 def _agent_limits(task):
     return {"explain":(700,15),"summary":(900,20),"action":(700,20),"report":(1600,25),
-            "keypoints":(700,20),"decisions":(700,20),"topic":(300,15)}.get(task,(900,20))
+            "keypoints":(700,20),"decisions":(700,20),"topic":(300,15),
+            "mytasks":(700,20),"attendance":(500,15),"pastqa":(700,20)}.get(task,(900,20))
 def _groq_llm(system,user,task="explain"):
     key=_env_key("GROQ_API_KEY")
     if not key: _agent_diag["groq_last_error"]="auth"; return None
@@ -587,8 +395,8 @@ def _gemini_llm(system,user,task="explain"):
             _agent_diag["gemini_model"]=model; _agent_diag["provider"]="gemini"
             break  # empty answer: next model
     return None
-def agent_llm(task,transcript,question="",hear="ur"):
-    system,user=_agent_prompts(task,transcript,question,hear)
+def agent_llm(task,transcript,question="",user_name="",attendance=None):
+    system,user=_agent_prompts(task,transcript,question,user_name,attendance)
     groq_key=_env_key("GROQ_API_KEY"); gemini_key=_env_key("GEMINI_API_KEY")
     if groq_key:
         try:
@@ -627,13 +435,25 @@ async def agent(req: Request, authorization: str = Header(default="")):
     shared=[]
     if code_key in meetings: shared=meetings[code_key].get("transcript",[])
     elif code_key in archived_transcripts: shared=archived_transcripts[code_key]
+    attendance=None
+    if code_key in meetings: attendance=list(meetings[code_key].get("attendance",{}).values())
+    elif code_key in archived_attendance: attendance=archived_attendance[code_key]
+    if task=="pastqa" and not shared:
+        hid=b.get("history_id")
+        row=qexec("SELECT * FROM history WHERE user_id=? AND id=?",(user["id"],hid),one=True) if hid else qexec("SELECT * FROM history WHERE user_id=? ORDER BY ended DESC",(user["id"],),one=True)
+        if row:
+            transcript=json.loads(row["transcript"] or "[]")
+            try: attendance=json.loads(row.get("attendance") or "null")
+            except Exception: attendance=None
+        else:
+            return {"result":"Abhi koi purani meeting save nahi hai. Pehle ek meeting kar ke Leave karen, phir main us ke baray mein jawab dunga.","savedFileId":None,"brain":"builtin"}
     if shared:  # server copy has BOTH sides (speech+chat); merge any client-only lines
         ids={e.get("id") for e in shared}
         extra=[l for l in transcript if l.get("id") not in ids and (l.get("name"),l.get("text")) not in {(e.get("name"),e.get("text")) for e in shared}]
         transcript=list(shared)+extra
     result=None; brain="builtin"
     try:
-        result=await asyncio.to_thread(agent_llm,task,transcript,question,(b.get("hear") or "ur").split("-")[0])
+        result=await asyncio.to_thread(agent_llm,task,transcript,question,user["name"],attendance)
         if result: brain="llm"
     except Exception:
         result=None
@@ -642,15 +462,15 @@ async def agent(req: Request, authorization: str = Header(default="")):
             result=("Abhi mera full AI brain connect nahi hai (backend key baqi hai), is liye general sawalon ke jawab abhi nahi de sakta. "
                     "Meeting ke andar jo baat hogi, us ka summary, action items aur report main abhi bhi bana dunga.")
         else:
-            result=agent_local(task,transcript,question)
+            result=agent_local(task,transcript,question,user["name"],attendance)
     saved=None
     if task in ("report","summary","action","keypoints","decisions"):
         name=f"CrossTalk-{task}-{time.strftime('%Y%m%d-%H%M%S')}.txt"; path=UPLOADS/f"{user['id']}-{name}"
         data=result.encode("utf-8")
         try: path.write_bytes(data)
         except Exception: pass
-        saved=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content) VALUES(?,?,?,?,?,?,?)",
-                    (user["id"],name,str(path),len(data),time.time(),task,data),ret_id=True)
+        saved=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,source) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (user["id"],name,str(path),len(data),time.time(),task,data,code_key or None,"AI Agent"),ret_id=True)
     return {"result":result,"savedFileId":saved,"brain":brain}
 
 # ---------- history & files ----------
@@ -661,35 +481,79 @@ async def save_history(req: Request, authorization: str = Header(default="")):
     recent=qexec("SELECT id FROM history WHERE user_id=? AND code=? AND ended>? ORDER BY ended DESC",
                  (user["id"],b.get("code",""),time.time()-120),one=True)
     if recent: return {"id":recent["id"],"deduped":True}
-    hid=qexec("INSERT INTO history(user_id,code,title,ended,duration,participants,transcript,recorded,summary) VALUES(?,?,?,?,?,?,?,?,?)",
+    code_key=norm_code(b.get("code") or "")
+    attendance=b.get("attendance")
+    if not attendance and code_key in meetings: attendance=list(meetings[code_key].get("attendance",{}).values())
+    if not attendance and code_key in archived_attendance: attendance=archived_attendance[code_key]
+    hid=qexec("INSERT INTO history(user_id,code,title,ended,duration,participants,transcript,recorded,summary,attendance) VALUES(?,?,?,?,?,?,?,?,?,?)",
         (user["id"],b.get("code",""),b.get("title","Meeting"),time.time(),int(b.get("duration",0)),
          json.dumps(b.get("participants",[])),json.dumps(b.get("transcript",[])),
-         1 if b.get("recorded") else 0,b.get("summary","")),ret_id=True)
-    return {"id":hid}
+         1 if b.get("recorded") else 0,b.get("summary",""),json.dumps(attendance or [])),ret_id=True)
+    # link files attached during the live meeting to this history record
+    if code_key: qexec("UPDATE files SET meeting_id=? WHERE user_id=? AND meeting_code=? AND meeting_id IS NULL",(hid,user["id"],code_key))
+    report_id=None
+    transcript=b.get("transcript") or []
+    if _clean_lines(transcript):
+        # auto post-meeting report, no button needed (rule-based = instant + reliable)
+        text=agent_local("report",transcript,"",user["name"],attendance)
+        if attendance: text+="\n\n"+agent_local("attendance",transcript,"",user["name"],attendance)
+        data=text.encode("utf-8"); name=f"CrossTalk-auto-report-{time.strftime('%Y%m%d-%H%M%S')}.txt"
+        path=UPLOADS/f"{user['id']}-{name}"
+        try: path.write_bytes(data)
+        except Exception: pass
+        report_id=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,meeting_id,source) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        (user["id"],name,str(path),len(data),time.time(),"auto-report",data,code_key or None,hid,"AI Agent"),ret_id=True)
+    return {"id":hid,"reportFileId":report_id}
 @app.get("/api/history")
 def history(authorization: str = Header(default="")):
     user=auth_user(authorization)
     rows=qexec("SELECT * FROM history WHERE user_id=? ORDER BY ended DESC LIMIT 50",(user["id"],))
-    return [{"id":r["id"],"code":r["code"],"title":r["title"],"ended":r["ended"],"duration":r["duration"],
+    out=[]
+    for r in rows:
+        att=[]
+        try: att=json.loads(r.get("attendance") or "[]")
+        except Exception: pass
+        frows=qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND (meeting_id=? OR (meeting_code=? AND meeting_code<>'')) ORDER BY created DESC",
+                    (user["id"],r["id"],norm_code(r["code"] or "")))
+        out.append({"id":r["id"],"code":r["code"],"title":r["title"],"ended":r["ended"],"duration":r["duration"],
              "participants":json.loads(r["participants"] or "[]"),"transcript":json.loads(r["transcript"] or "[]"),
-             "recorded":bool(r["recorded"]),"summary":r.get("summary") or ""} for r in rows]
+             "recorded":bool(r["recorded"]),"summary":r.get("summary") or "","attendance":att,"files":frows})
+    return out
 @app.delete("/api/history/{hid}")
 def del_history(hid:int, authorization: str = Header(default="")):
     user=auth_user(authorization); qexec("DELETE FROM history WHERE id=? AND user_id=?",(hid,user["id"])); return {"ok":True}
+SOURCES={"WhatsApp","Email","Other","In meeting","Upload","AI Agent"}
 @app.post("/api/files")
-async def upload(file: UploadFile = File(...), authorization: str = Header(default="")):
+async def upload(file: UploadFile = File(...), meeting_code: str = Form(default=""),
+                 meeting_id: int = Form(default=0), source: str = Form(default="Upload"),
+                 note: str = Form(default=""), authorization: str = Header(default="")):
     user=auth_user(authorization); data=await file.read()
     if len(data)>25*1024*1024: return JSONResponse({"error":"File is too large (max 25 MB)."},400)
+    if source not in SOURCES: source="Other"
+    mid=None
+    if meeting_id:
+        row=qexec("SELECT id,code FROM history WHERE id=? AND user_id=?",(meeting_id,user["id"]),one=True)
+        if not row: return JSONResponse({"error":"Meeting not found."},404)
+        mid=row["id"]; meeting_code=meeting_code or row["code"]
     safe=re.sub(r"[^A-Za-z0-9._-]","_",file.filename or "file"); path=UPLOADS/f"{user['id']}-{int(time.time())}-{safe}"
     try: path.write_bytes(data)
     except Exception: pass
-    fid=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content) VALUES(?,?,?,?,?,?,?)",
-              (user["id"],file.filename,str(path),len(data),time.time(),"upload",data),ret_id=True)
-    return {"id":fid,"name":file.filename,"size":len(data)}
+    kind="meeting-file" if (meeting_code or mid) else "upload"
+    fid=qexec("INSERT INTO files(user_id,name,path,size,created,kind,content,meeting_code,meeting_id,source,note) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+              (user["id"],file.filename,str(path),len(data),time.time(),kind,data,
+               norm_code(meeting_code) or None,mid,source,(note or "")[:200]),ret_id=True)
+    return {"id":fid,"name":file.filename,"size":len(data),"meeting_code":norm_code(meeting_code) or None,
+            "meeting_id":mid,"source":source,"note":(note or "")[:200]}
+@app.get("/api/meeting-files")
+def meeting_files(code: str = "", meeting_id: int = 0, authorization: str = Header(default="")):
+    user=auth_user(authorization)
+    if meeting_id:
+        return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND meeting_id=? ORDER BY created DESC",(user["id"],meeting_id))
+    return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? AND meeting_code=? ORDER BY created DESC",(user["id"],norm_code(code)))
 @app.get("/api/files")
 def files(authorization: str = Header(default="")):
     user=auth_user(authorization)
-    return qexec("SELECT id,name,size,created,kind FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],))
+    return qexec("SELECT id,name,size,created,kind,meeting_code,meeting_id,source,note FROM files WHERE user_id=? ORDER BY created DESC",(user["id"],))
 @app.get("/api/files/{fid}")
 def download(fid:int, authorization: str = Header(default="")):
     user=auth_user(authorization)
@@ -715,6 +579,11 @@ def del_file(fid:int, authorization: str = Header(default="")):
 # ---------- meetings signalling ----------
 meetings={}  # code -> {host:id, peers:{...}, transcript:[shared entries]}
 archived_transcripts={}  # code -> transcript kept after meeting ends (agent/history)
+archived_attendance={}
+def _attend(m,pid,name):
+    a=m.setdefault("attendance",{})
+    if pid not in a: a[pid]={"name":name,"joined":time.time(),"left":None}
+    else: a[pid]["left"]=None
 RECONNECT_GRACE=180  # seconds a dropped peer (minimize/network) may rejoin same meeting
 def norm_code(c): return re.sub(r"[^A-Z0-9]","",(c or "").upper())
 @app.post("/api/meetings/create")
@@ -723,7 +592,7 @@ def create_meeting(authorization: str = Header(default="")):
     for _ in range(50):
         code="-".join("".join(secrets.choice("ABCDEFGHJKMNPQRSTUVWXYZ23456789") for _ in range(3)) for _ in range(2))
         if norm_code(code) not in meetings:
-            meetings[norm_code(code)]={"host":None,"peers":{},"created":time.time(),"transcript":[]}
+            meetings[norm_code(code)]={"host":None,"peers":{},"created":time.time(),"transcript":[],"attendance":{}}
             return {"code":code}
     raise HTTPException(500,"Could not create meeting.")
 @app.get("/api/meetings/{code}/exists")
@@ -743,7 +612,7 @@ def add_transcript(m,name,text,kind):
     m.setdefault("transcript",[]).append(entry)
     return entry
 def roster(m):
-    return [{"id":pid,"name":p["name"],"hear":p["hear"],"muted":p["muted"],"hand":p["hand"],"host":p["host"],"online":p.get("ws") is not None} for pid,p in m["peers"].items() if p["admitted"]]
+    return [{"id":pid,"name":p["name"],"muted":p["muted"],"hand":p["hand"],"host":p["host"],"online":p.get("ws") is not None} for pid,p in m["peers"].items() if p["admitted"]]
 async def broadcast(m,msg,exclude=None):
     # parallel fan-out: one slow peer never delays lines to everyone else
     await asyncio.gather(*[send(p,msg) for pid,p in list(m["peers"].items())
@@ -767,21 +636,22 @@ async def ws(websocket: WebSocket, code: str):
                 existing=m["peers"].get(peer_id)
                 admitted=is_host or (existing["admitted"] if existing else False)
                 if existing and existing.get("host"): is_host=True  # reconnecting host keeps host role
-                m["peers"][peer_id]={"ws":websocket,"name":msg.get("name") or "Guest","hear":msg.get("hear","ur"),"muted":bool(msg.get("muted")),"hand":False,"admitted":admitted,"host":is_host}
+                m["peers"][peer_id]={"ws":websocket,"name":msg.get("name") or "Guest","muted":bool(msg.get("muted")),"hand":False,"admitted":admitted,"host":is_host}
                 if is_host:
-                    m["host"]=peer_id
+                    m["host"]=peer_id; _attend(m,peer_id,m["peers"][peer_id]["name"])
                     await websocket.send_json({"type":"admitted","code":code,"you":peer_id,"roster":roster(m),"transcript":m.get("transcript",[])})
                     await broadcast(m,{"type":"roster","roster":roster(m)},exclude=peer_id)
                     # guests who arrived before the host: surface their requests now
                     for pid,p in list(m["peers"].items()):
                         if not p["admitted"] and pid!=peer_id:
-                            await websocket.send_json({"type":"join_request","id":pid,"name":p["name"],"hear":p["hear"]})
+                            await websocket.send_json({"type":"join_request","id":pid,"name":p["name"]})
                 elif admitted:
+                    _attend(m,peer_id,m["peers"][peer_id]["name"])
                     await websocket.send_json({"type":"admitted","code":code,"you":peer_id,"roster":roster(m),"transcript":m.get("transcript",[])})
                 else:
                     await websocket.send_json({"type":"waiting","message":"Waiting for the host to let you in..."})
                     host=m["peers"].get(m["host"] or "")
-                    if host: await send(host,{"type":"join_request","id":peer_id,"name":m["peers"][peer_id]["name"],"hear":m["peers"][peer_id]["hear"]})
+                    if host: await send(host,{"type":"join_request","id":peer_id,"name":m["peers"][peer_id]["name"]})
                     # host created the code but may not be connected yet: guest stays
                     # in the waiting room; ping_status re-sends the request.
                     else: await websocket.send_json({"type":"waiting","message":"Waiting for the host to let you in..."})
@@ -792,11 +662,11 @@ async def ws(websocket: WebSocket, code: str):
                 if me["admitted"]: await websocket.send_json({"type":"admitted","code":code,"you":peer_id,"roster":roster(m),"transcript":m.get("transcript",[])})
                 else:
                     host=m["peers"].get(m["host"] or "")
-                    if host: await send(host,{"type":"join_request","id":peer_id,"name":me["name"],"hear":me["hear"]})
+                    if host: await send(host,{"type":"join_request","id":peer_id,"name":me["name"]})
             elif t=="admit" and me["host"]:
                 g=m["peers"].get(msg.get("id") or "")
                 if g:
-                    g["admitted"]=True
+                    g["admitted"]=True; _attend(m,msg.get("id"),g["name"])
                     await send(g,{"type":"admitted","code":code,"you":msg.get("id"),"roster":roster(m),"transcript":m.get("transcript",[])})
                     await broadcast(m,{"type":"roster","roster":roster(m)})
             elif t=="decline" and me["host"]:
@@ -804,10 +674,9 @@ async def ws(websocket: WebSocket, code: str):
                 if g: await send(g,{"type":"declined","message":"The host declined your request."})
             elif t=="admitted_ack":
                 await broadcast(m,{"type":"roster","roster":roster(m)})
-            elif t in ("chat","line","hand","mute_state","hear","signal","file_share") and me["admitted"]:
+            elif t in ("chat","line","hand","mute_state","signal","file_share") and me["admitted"]:
                 if t=="hand": me["hand"]=bool(msg.get("hand"))
                 if t=="mute_state": me["muted"]=bool(msg.get("muted"))
-                if t=="hear": me["hear"]=msg.get("hear",me["hear"])
                 out=dict(msg); out["from"]=peer_id; out["name"]=me["name"]
                 entry=None
                 if t=="chat": entry=add_transcript(m,me["name"],msg.get("text"),"chat")
@@ -820,7 +689,7 @@ async def ws(websocket: WebSocket, code: str):
                     await send(m["peers"][msg["to"]],out)
                 else:
                     await broadcast(m,out,exclude=peer_id)
-                    if t in ("hand","mute_state","hear"): await broadcast(m,{"type":"roster","roster":roster(m)})
+                    if t in ("hand","mute_state"): await broadcast(m,{"type":"roster","roster":roster(m)})
             elif t=="host_mute" and me["host"]:
                 g=m["peers"].get(msg.get("id") or "")
                 if g: g["muted"]=True; await send(g,{"type":"force_mute"}); await broadcast(m,{"type":"roster","roster":roster(m)})
@@ -838,10 +707,12 @@ async def ws(websocket: WebSocket, code: str):
             peer=m["peers"].get(peer_id)
             if peer is not None and peer.get("ws") is websocket:
                 if explicit_leave:
+                    if peer_id in m.get("attendance",{}): m["attendance"][peer_id]["left"]=time.time()
                     was_host=peer.get("host")
                     m["peers"].pop(peer_id,None)
                     if was_host:
                         archived_transcripts[key]=list(m.get("transcript",[]))
+                        archived_attendance[key]=list(m.get("attendance",{}).values())
                         await broadcast(m,{"type":"ended","message":"The host ended the meeting."})
                         meetings.pop(key,None)
                     else:
@@ -860,6 +731,7 @@ async def ws(websocket: WebSocket, code: str):
                             was_host=pp.get("host"); mm["peers"].pop(pid,None)
                             if was_host:
                                 archived_transcripts[k]=list(mm.get("transcript",[]))
+                                archived_attendance[k]=list(mm.get("attendance",{}).values())
                                 await broadcast(mm,{"type":"ended","message":"The host ended the meeting."})
                                 meetings.pop(k,None)
                             else:
